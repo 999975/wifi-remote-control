@@ -172,6 +172,13 @@ public class ScreenCaptureService extends Service {
                         try { previous.close(); } catch (IOException ignored) { }
                     }
                     clientSocket = accepted;
+                    DataOutputStream stream = new DataOutputStream(
+                            new BufferedOutputStream(accepted.getOutputStream(), 64 * 1024));
+                    stream.writeInt(STREAM_MAGIC);
+                    stream.writeInt(videoWidth);
+                    stream.writeInt(videoHeight);
+                    stream.flush();
+                    clientOutput = stream;
                     Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
                 } catch (IOException error) {
                     if (running) Log.w(TAG, "Video accept failed", error);
@@ -216,19 +223,23 @@ public class ScreenCaptureService extends Service {
 
     private void sendPacket(byte[] packet, long ptsUs, int flags) {
         Socket socket = clientSocket;
-        if (socket == null || socket.isClosed()) return;
+        DataOutputStream output = clientOutput;
+        if (socket == null || socket.isClosed() || output == null) return;
         try {
-            DataOutputStream output = new DataOutputStream(
-                    new BufferedOutputStream(socket.getOutputStream(), 64 * 1024));
-            output.writeInt(packet.length);
-            output.writeLong(ptsUs);
-            output.writeInt(flags);
-            output.write(packet);
-            output.flush();
+            synchronized (output) {
+                output.writeInt(packet.length);
+                output.writeLong(ptsUs);
+                output.writeInt(flags);
+                output.write(packet);
+                output.flush();
+            }
         } catch (IOException error) {
             Log.i(TAG, "Video client disconnected", error);
             try { socket.close(); } catch (IOException ignored) { }
-            if (clientSocket == socket) { clientSocket = null; clientOutput = null; }
+            if (clientSocket == socket) {
+                clientSocket = null;
+                clientOutput = null;
+            }
         }
     }
 
