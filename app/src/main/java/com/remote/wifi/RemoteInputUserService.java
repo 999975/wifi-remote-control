@@ -20,7 +20,8 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
         if (!validCoordinate(x) || !validCoordinate(y)) {
             return "坐标超出允许范围";
         }
-        return execute("tap", Integer.toString(x), Integer.toString(y));
+        int[] size = screenSize();
+        return execute("tap", Integer.toString(scale(x, size[0])), Integer.toString(scale(y, size[1])));
     }
 
     @Override
@@ -33,9 +34,10 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
         if (durationMs < 50 || durationMs > 2000) {
             return "滑动时长必须在 50–2000 毫秒之间";
         }
-        return execute("swipe", Integer.toString(x1), Integer.toString(y1),
-                Integer.toString(x2), Integer.toString(y2),
-                Integer.toString(durationMs));
+        int[] size = screenSize();
+        return execute("swipe", Integer.toString(scale(x1, size[0])),
+                Integer.toString(scale(y1, size[1])), Integer.toString(scale(x2, size[0])),
+                Integer.toString(scale(y2, size[1])), Integer.toString(durationMs));
     }
 
     @Override
@@ -57,6 +59,33 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
             default:
                 return "不允许的按键";
         }
+    }
+
+    private int scale(int normalized, int dimension) {
+        return (int) (((long) normalized * Math.max(1, dimension - 1)) / 10000L);
+    }
+
+    private int[] screenSize() {
+        int width = 1080;
+        int height = 1920;
+        try {
+            Process process = new ProcessBuilder("wm", "size").redirectErrorStream(true).start();
+            StringBuilder text = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) text.append(line).append("\n");
+            }
+            process.waitFor();
+            java.util.regex.Matcher matcher = java.util.regex.Pattern
+                    .compile("(?:Physical|Override) size: ([0-9]+)x([0-9]+)")
+                    .matcher(text.toString());
+            while (matcher.find()) {
+                width = Integer.parseInt(matcher.group(1));
+                height = Integer.parseInt(matcher.group(2));
+            }
+        } catch (Exception ignored) { }
+        return new int[] { Math.max(1, width), Math.max(1, height) };
     }
 
     private boolean validCoordinate(int value) {
