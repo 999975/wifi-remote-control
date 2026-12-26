@@ -207,7 +207,13 @@ public final class LanDiscoveryService {
                 } catch (Exception commandError) {
                     result = "执行失败";
                 }
-                output.println("WRC1|RESULT|" + ("执行成功".equals(result) ? "OK" : "REJECTED"));
+                if ("执行成功".equals(result)) {
+                    output.println("WRC1|RESULT|OK");
+                } else {
+                    String detail = android.util.Base64.encodeToString(
+                            result.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                    output.println("WRC1|RESULT|REJECTED|" + detail);
+                }
                 commands++;
                 if (commands >= 100) break;
                 line = input.readLine();
