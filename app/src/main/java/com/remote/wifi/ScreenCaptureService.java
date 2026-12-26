@@ -160,7 +160,7 @@ public class ScreenCaptureService extends Service {
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfoCompat.COLOR_FORMAT_SURFACE);
         format.setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, 20);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         // Ask the encoder to prioritize real-time interaction over power saving.
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
