@@ -199,7 +199,12 @@ public final class LanDiscoveryService {
             boolean preferAccessibility = context.getSharedPreferences(
                     "remote_control_settings", Context.MODE_PRIVATE)
                     .getBoolean("prefer_accessibility", true);
-            if (service == null && (!preferAccessibility
+            boolean accessibilityDumpRequested = "WRC1|DUMP_NODES".equals(line);
+            if (accessibilityDumpRequested && !RemoteAccessibilityService.isConnected()) {
+                output.println("WRC1|NODES_ERROR|ACCESSIBILITY_OFFLINE");
+                return;
+            }
+            if (!accessibilityDumpRequested && service == null && (!preferAccessibility
                     || !RemoteAccessibilityService.isConnected())) {
                 output.println("WRC1|ERROR|INPUT_SERVICE_OFFLINE");
                 return;
