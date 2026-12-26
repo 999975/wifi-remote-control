@@ -549,14 +549,15 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private boolean decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
             int packetLength, long ptsUs, int flags, MediaCodec.BufferInfo info) throws IOException {
         int inputIndex = -1;
-        // Android 7 devices often use older hardware decoders. Give them a little
-        // more scheduling room than newer devices, but never block the UDP receive
-        // thread for a full second and let stale screen packets pile up.
-        long inputWaitMs = android.os.Build.VERSION.SDK_INT <= 25 ? 200L : 120L;
+        // On Android 7 the UDP receive and decode work share one thread. A long
+        // input-buffer wait lets newer datagrams accumulate behind stale frames.
+        // Prefer dropping this access unit and recovering at the next IDR over
+        // blocking reception; allow legacy codecs a bounded 50 ms scheduling window.
+        long inputWaitMs = android.os.Build.VERSION.SDK_INT <= 25 ? 50L : 35L;
         long inputDeadline = android.os.SystemClock.elapsedRealtime() + inputWaitMs;
         while (running && inputIndex < 0
                 && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
-            inputIndex = videoDecoder.dequeueInputBuffer(10_000);
+            inputIndex = videoDecoder.dequeueInputBuffer(5_000);
         }
         if (!running) return false;
         if (inputIndex < 0) return false;
