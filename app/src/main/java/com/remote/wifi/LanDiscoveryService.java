@@ -167,7 +167,11 @@ public final class LanDiscoveryService {
             serverSocket = server;
             while (running) {
                 Socket client = server.accept();
-                workers.execute(() -> handleClient(client));
+                workers.execute(() -> {
+                    // Keep accepted remote-input work responsive on older Android devices.
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+                    handleClient(client);
+                });
             }
         } catch (Exception error) {
             if (running) listener.onStatus("远程控制服务启动失败，请检查网络权限或端口是否被占用。");
@@ -180,6 +184,9 @@ public final class LanDiscoveryService {
                      new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
              PrintWriter output = new PrintWriter(
                      new OutputStreamWriter(client.getOutputStream(), StandardCharsets.UTF_8), true)) {
+            // Disable Nagle on the control socket so small input commands and
+            // their acknowledgements are not delayed waiting for packet coalescing.
+            client.setTcpNoDelay(true);
             client.setSoTimeout(5000);
             String line = input.readLine();
             if (line == null) return;
