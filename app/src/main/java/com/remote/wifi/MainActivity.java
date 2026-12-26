@@ -126,6 +126,16 @@ public class MainActivity extends Activity {
         bindInput.setOnClickListener(v -> bindInputService());
         root.addView(bindInput, params());
 
+        Button testBack = new Button(this);
+        testBack.setText("测试发送返回键");
+        testBack.setOnClickListener(v -> sendTestKey(4));
+        root.addView(testBack, params());
+
+        Button testHome = new Button(this);
+        testHome.setText("测试发送主页键");
+        testHome.setOnClickListener(v -> sendTestKey(3));
+        root.addView(testHome, params());
+
         projectionStatus = new TextView(this);
         projectionStatus.setText("屏幕采集：尚未授权");
         projectionStatus.setTextSize(16);
@@ -229,6 +239,18 @@ public class MainActivity extends Activity {
             Shizuku.bindUserService(userServiceArgs, userServiceConnection);
         } catch (Throwable error) {
             inputServiceStatus.setText("输入服务启动失败：" + error.getMessage());
+        }
+    }
+
+    private void sendTestKey(int keyCode) {
+        if (remoteInputService == null) {
+            inputServiceStatus.setText("请先连接 Shizuku 输入服务");
+            return;
+        }
+        try {
+            inputServiceStatus.setText(remoteInputService.key(keyCode));
+        } catch (Exception error) {
+            inputServiceStatus.setText("发送按键失败：" + error.getMessage());
         }
     }
 
