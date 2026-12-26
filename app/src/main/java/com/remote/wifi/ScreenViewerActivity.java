@@ -327,6 +327,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         long statsWindowStartMs = android.os.SystemClock.elapsedRealtime();
         long statsDecodedFrames = 0L;
         long statsLossEvents = 0L;
+        // One receive thread owns this decoder session; reuse BufferInfo per frame.
+        MediaCodec.BufferInfo decodeInfo = new MediaCodec.BufferInfo();
         while (running && !udp.isClosed()) {
             incoming.setLength(buffer.length);
             try {
@@ -420,7 +422,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                     if (keyFrame) needKeyFrame = false;
                     if (!needKeyFrame) {
-                        boolean decoded = decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
+                        boolean decoded = decodeVideoPacket(videoDecoder, frame, ptsUs, flags, decodeInfo);
                         if (decoded) {
                             statsDecodedFrames++;
                         } else {
@@ -455,6 +457,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private void receiveTcpVideo(DataInputStream input, Socket connection,
             MediaCodec videoDecoder) throws IOException {
         boolean needKeyFrame = false;
+        MediaCodec.BufferInfo decodeInfo = new MediaCodec.BufferInfo();
         while (running && !connection.isClosed()) {
             int length;
             try {
@@ -472,7 +475,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
             if (needKeyFrame && !keyFrame) continue;
             if (keyFrame) needKeyFrame = false;
-            if (!decodeVideoPacket(videoDecoder, packet, ptsUs, flags)) {
+            if (!decodeVideoPacket(videoDecoder, packet, ptsUs, flags, decodeInfo)) {
                 // TCP compatibility mode has no key-frame request command. Keep the
                 // existing TCP session and resume at the encoder's next periodic IDR.
                 needKeyFrame = true;
@@ -481,7 +484,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     }
 
     private boolean decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
-            long ptsUs, int flags) throws IOException {
+            long ptsUs, int flags, MediaCodec.BufferInfo info) throws IOException {
         int inputIndex = -1;
         long inputDeadline = android.os.SystemClock.elapsedRealtime() + 1000L;
         while (running && inputIndex < 0
@@ -500,7 +503,6 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         }
         inputBuffer.put(packet);
         videoDecoder.queueInputBuffer(inputIndex, 0, packet.length, ptsUs, flags);
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int outputIndex = videoDecoder.dequeueOutputBuffer(info, 5_000);
         while (outputIndex >= 0) {
             videoDecoder.releaseOutputBuffer(outputIndex, true);
