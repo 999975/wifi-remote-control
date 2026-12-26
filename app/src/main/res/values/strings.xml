@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">用于执行用户明确发起的远程点击、滑动和导航操作；不读取屏幕内容。</string>
+</resources>
