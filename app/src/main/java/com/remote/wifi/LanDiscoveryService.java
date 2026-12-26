@@ -38,6 +38,8 @@ public final class LanDiscoveryService {
     private final Map<String, Peer> peers = new ConcurrentHashMap<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private volatile boolean running;
+    private volatile boolean allowUnpairedControl;
+    private volatile IRemoteInputService remoteInputService;
     private DatagramSocket discoverySocket;
     private ServerSocket serverSocket;
 
@@ -45,6 +47,10 @@ public final class LanDiscoveryService {
         this.context = context.getApplicationContext();
         this.listener = listener;
     }
+
+    public void setAllowUnpairedControl(boolean allowed) { allowUnpairedControl = allowed; }
+
+    public void setRemoteInputService(IRemoteInputService service) { remoteInputService = service; }
 
     public synchronized void start() {
         if (running) return;
@@ -154,11 +160,48 @@ public final class LanDiscoveryService {
                      new OutputStreamWriter(client.getOutputStream(), StandardCharsets.UTF_8), true)) {
             client.setSoTimeout(5000);
             String line = input.readLine();
-            if (line != null && line.startsWith("WRC1|PING|")) {
+            if (line == null) return;
+            if (line.startsWith("WRC1|PING|")) {
                 output.println("WRC1|PONG|" + deviceId + "|" + deviceName);
-            } else {
-                output.println("WRC1|ERROR|BAD_HANDSHAKE");
+                return;
             }
+            if (!allowUnpairedControl) {
+                output.println("WRC1|ERROR|CONTROL_DISABLED");
+                return;
+            }
+            if (!isSameWifiSubnet(client.getInetAddress())) {
+                output.println("WRC1|ERROR|NOT_SAME_WIFI");
+                return;
+            }
+            IRemoteInputService service = remoteInputService;
+            if (service == null) {
+                output.println("WRC1|ERROR|INPUT_SERVICE_OFFLINE");
+                return;
+            }
+            int commands = 0;
+            do {
+                String[] parts = line.split("\\|");
+                String result;
+                try {
+                    if (parts.length == 4 && "WRC1".equals(parts[0]) && "TAP".equals(parts[1])) {
+                        result = service.tap(parseInt(parts[2]), parseInt(parts[3]));
+                    } else if (parts.length == 7 && "WRC1".equals(parts[0]) && "SWIPE".equals(parts[1])) {
+                        result = service.swipe(parseInt(parts[2]), parseInt(parts[3]),
+                                parseInt(parts[4]), parseInt(parts[5]), parseInt(parts[6]));
+                    } else if (parts.length == 3 && "WRC1".equals(parts[0]) && "KEY".equals(parts[1])) {
+                        result = service.key(parseInt(parts[2]));
+                    } else {
+                        output.println("WRC1|ERROR|BAD_COMMAND");
+                        break;
+                    }
+                } catch (Exception commandError) {
+                    result = "执行失败";
+                }
+                output.println("WRC1|RESULT|" + ("执行成功".equals(result) ? "OK" : "REJECTED"));
+                commands++;
+                if (commands >= 100) break;
+                line = input.readLine();
+            } while (line != null && running);
         } catch (Exception ignored) { }
     }
 
@@ -181,6 +224,24 @@ public final class LanDiscoveryService {
             }
             callback.accept(result);
         });
+    }
+
+
+    private int parseInt(String value) {
+        if (value == null || value.length() > 6) throw new IllegalArgumentException("bad number");
+        return Integer.parseInt(value);
+    }
+
+    private boolean isSameWifiSubnet(InetAddress remote) {
+        if (!(remote instanceof java.net.Inet4Address)) return false;
+        WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+        if (wifi == null || !wifi.isWifiEnabled()) return false;
+        android.net.DhcpInfo dhcp = wifi.getDhcpInfo();
+        if (dhcp == null || dhcp.ipAddress == 0 || dhcp.netmask == 0) return false;
+        byte[] bytes = remote.getAddress();
+        int remoteIp = (bytes[0] & 0xff) | ((bytes[1] & 0xff) << 8)
+                | ((bytes[2] & 0xff) << 16) | ((bytes[3] & 0xff) << 24);
+        return (remoteIp & dhcp.netmask) == (dhcp.ipAddress & dhcp.netmask);
     }
 
     private int wifiIpAddress() {
