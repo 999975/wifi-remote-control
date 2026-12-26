@@ -136,6 +136,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         remoteHome.setOnClickListener(v -> sendInputCommand("WRC1|KEY|3"));
         commandBar.addView(remoteHome, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button inspectControls = new Button(this);
+        inspectControls.setText("读取控件");
+        inspectControls.setOnClickListener(v -> requestAccessibilityTree());
+        commandBar.addView(inspectControls, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         bottomPanel.addView(commandBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         android.widget.FrameLayout.LayoutParams bottomParams =
@@ -603,6 +608,70 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             }
             final String result = message;
             if (!isFinishing()) runOnUiThread(() -> controlStatus.setText(result));
+        });
+    }
+
+    private void requestAccessibilityTree() {
+        final String host = getIntent().getStringExtra(EXTRA_HOST);
+        if (host == null || host.trim().isEmpty()) return;
+        controlStatus.setText("正在读取被控设备的窗口控件…");
+        controlWorker.execute(() -> {
+            String message;
+            try {
+                if (controlSocket == null || controlSocket.isClosed()
+                        || controlSocket.isInputShutdown() || controlSocket.isOutputShutdown()
+                        || controlCommandCount >= 90) {
+                    closeControlConnection();
+                    Socket connection = new Socket();
+                    connection.setTcpNoDelay(true);
+                    connection.connect(new InetSocketAddress(host, 38472), 2500);
+                    connection.setSoTimeout(7000);
+                    controlSocket = connection;
+                    controlOutput = new PrintWriter(new OutputStreamWriter(
+                            connection.getOutputStream(), StandardCharsets.UTF_8), true);
+                    controlInput = new java.io.BufferedReader(new java.io.InputStreamReader(
+                            connection.getInputStream(), StandardCharsets.UTF_8));
+                    controlCommandCount = 0;
+                } else {
+                    controlSocket.setSoTimeout(7000);
+                }
+                controlOutput.println("WRC1|DUMP_NODES");
+                if (controlOutput.checkError()) throw new IOException("控件读取请求发送失败");
+                String response = controlInput.readLine();
+                controlCommandCount++;
+                if (response != null && response.startsWith("WRC1|NODES|")) {
+                    String encoded = response.substring("WRC1|NODES|".length());
+                    message = new String(android.util.Base64.decode(encoded,
+                            android.util.Base64.NO_WRAP), StandardCharsets.UTF_8);
+                } else if ("WRC1|NODES_ERROR|ACCESSIBILITY_OFFLINE".equals(response)) {
+                    message = "被控设备的无障碍服务尚未连接，请在被控设备设置中开启无障碍服务。";
+                } else if ("WRC1|ERROR|CONTROL_DISABLED".equals(response)) {
+                    message = "被控设备尚未开启“允许未配对设备直接控制”。";
+                    closeControlConnection();
+                } else {
+                    message = "读取失败：" + (response == null ? "被控设备没有响应" : response);
+                }
+            } catch (Exception error) {
+                closeControlConnection();
+                message = "读取控件失败，请确认被控设备已开启无障碍服务并处于同一 Wi-Fi。";
+            }
+            final String result = message;
+            if (!isFinishing()) runOnUiThread(() -> {
+                controlStatus.setText(result.startsWith("窗口控件树")
+                        ? "已读取被控设备窗口控件" : result);
+                android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+                TextView content = new TextView(this);
+                content.setText(result);
+                content.setTextSize(12);
+                content.setTextIsSelectable(true);
+                content.setPadding(24, 18, 24, 18);
+                scroll.addView(content);
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("被控设备控件信息")
+                        .setView(scroll)
+                        .setPositiveButton("关闭", null)
+                        .show();
+            });
         });
     }
 
