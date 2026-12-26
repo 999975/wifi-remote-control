@@ -306,6 +306,7 @@ public class ScreenCaptureService extends Service {
         running = false;
         Socket client = clientSocket;
         clientSocket = null;
+        clientOutput = null;
         if (client != null) {
             try { client.close(); } catch (IOException ignored) { }
         }
