@@ -463,7 +463,7 @@ public class MainActivity extends Activity {
         });
         accessibilityCard.addView(enableAccessibility, matchWrap());
         TextView accessibilityHint = new TextView(this);
-        accessibilityHint.setText("点击和滑动优先由无障碍服务执行；不支持的导航按键或无障碍不可用时，自动回退到已授权的 Shizuku。此服务不读取屏幕内容。");
+        accessibilityHint.setText("点击和滑动优先由无障碍服务执行；还可读取当前窗口的文字、控件类型、资源 ID 和位置。无障碍不可用时，触控操作自动回退到已授权的 Shizuku。");
         accessibilityHint.setTextSize(12);
         accessibilityHint.setTextColor(Color.rgb(125, 132, 145));
         accessibilityHint.setPadding(0, dp(7), 0, 0);
