@@ -48,6 +48,10 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private TextView status;
     private TextView controlStatus;
     private final ExecutorService controlWorker = Executors.newSingleThreadExecutor();
+    private volatile Socket controlSocket;
+    private PrintWriter controlOutput;
+    private java.io.BufferedReader controlInput;
+    private int controlCommandCount;
     private float touchDownX;
     private float touchDownY;
     private long touchDownAt;
@@ -528,17 +532,25 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         if (host == null || host.trim().isEmpty()) return;
         controlWorker.execute(() -> {
             String message;
-            try (Socket control = new Socket()) {
-                control.connect(new InetSocketAddress(host, 38472), 2500);
-                control.setSoTimeout(3000);
-                java.io.PrintWriter output = new java.io.PrintWriter(
-                        new java.io.OutputStreamWriter(control.getOutputStream(),
-                                java.nio.charset.StandardCharsets.UTF_8), true);
-                java.io.BufferedReader input = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(control.getInputStream(),
-                                java.nio.charset.StandardCharsets.UTF_8));
-                output.println(command);
-                String response = input.readLine();
+            try {
+                if (controlSocket == null || controlSocket.isClosed()
+                        || controlCommandCount >= 90) {
+                    closeControlConnection();
+                    Socket connection = new Socket();
+                    connection.setTcpNoDelay(true);
+                    connection.connect(new InetSocketAddress(host, 38472), 1200);
+                    connection.setSoTimeout(1800);
+                    controlSocket = connection;
+                    controlOutput = new PrintWriter(new OutputStreamWriter(
+                            connection.getOutputStream(), StandardCharsets.UTF_8), true);
+                    controlInput = new java.io.BufferedReader(new java.io.InputStreamReader(
+                            connection.getInputStream(), StandardCharsets.UTF_8));
+                    controlCommandCount = 0;
+                }
+                controlOutput.println(command);
+                if (controlOutput.checkError()) throw new IOException("控制指令发送失败");
+                String response = controlInput.readLine();
+                controlCommandCount++;
                 if (response != null && "WRC1|RESULT|OK".equals(response)) {
                     message = "触控指令已执行";
                 } else if (response != null && response.startsWith("WRC1|RESULT|REJECTED|")) {
@@ -546,25 +558,41 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     try {
                         message = "被控设备执行失败：" + new String(
                                 android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP),
-                                java.nio.charset.StandardCharsets.UTF_8);
+                                StandardCharsets.UTF_8);
                     } catch (Exception decodeError) {
                         message = "被控设备执行失败，请查看被控设备 Shizuku 输入服务状态";
                     }
                 } else if ("WRC1|ERROR|CONTROL_DISABLED".equals(response)) {
                     message = "控制未开启：请在被控设备设置中开启“允许未配对设备直接控制”";
+                    closeControlConnection();
                 } else if ("WRC1|ERROR|INPUT_SERVICE_OFFLINE".equals(response)) {
                     message = "控制不可用：请在被控设备连接 Shizuku 输入服务";
+                    closeControlConnection();
                 } else if ("WRC1|ERROR|NOT_SAME_WIFI".equals(response)) {
                     message = "控制被拒绝：两台设备必须处于同一 Wi-Fi 网段";
+                    closeControlConnection();
                 } else {
                     message = "控制失败：" + (response == null ? "对方无响应" : response);
+                    closeControlConnection();
                 }
             } catch (Exception error) {
+                closeControlConnection();
                 message = "远程控制连接失败，请检查网络和对方设备状态。";
             }
             final String result = message;
             if (!isFinishing()) runOnUiThread(() -> controlStatus.setText(result));
         });
+    }
+
+    private void closeControlConnection() {
+        Socket old = controlSocket;
+        controlSocket = null;
+        controlOutput = null;
+        controlInput = null;
+        controlCommandCount = 0;
+        if (old != null) {
+            try { old.close(); } catch (IOException ignored) { }
+        }
     }
 
     @Override
@@ -597,6 +625,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     protected void onDestroy() {
         stopViewer();
         controlWorker.shutdownNow();
+        closeControlConnection();
         super.onDestroy();
     }
 }
