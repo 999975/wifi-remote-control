@@ -8,15 +8,23 @@ import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
-import android.media.Image;
-import android.media.ImageReader;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Surface;
 import android.view.WindowManager;
+
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
 
 public class ScreenCaptureService extends Service {
     public static final String ACTION_START = "com.remote.wifi.action.START_CAPTURE";
@@ -24,14 +32,22 @@ public class ScreenCaptureService extends Service {
     public static final String EXTRA_RESULT_CODE = "projection_result_code";
     public static final String EXTRA_RESULT_DATA = "projection_result_data";
 
+    public static final int STREAM_PORT = 38473;
     private static final String TAG = "WRC.ScreenCapture";
     private static final String CHANNEL_ID = "screen_capture";
     private static final int NOTIFICATION_ID = 38473;
+    private static final int STREAM_MAGIC = 0x57524331; // WRC1
 
     private MediaProjection projection;
     private VirtualDisplay virtualDisplay;
-    private ImageReader imageReader;
-    private long capturedFrames;
+    private MediaCodec encoder;
+    private Surface encoderSurface;
+    private ServerSocket serverSocket;
+    private volatile Socket clientSocket;
+    private volatile boolean running;
+    private int videoWidth;
+    private int videoHeight;
+    private long encodedFrames;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -62,7 +78,8 @@ public class ScreenCaptureService extends Service {
                 }
             }, null);
             startCapture();
-            Log.i(TAG, "Screen capture started");
+            Log.i(TAG, "H.264 capture started at " + videoWidth + "x" + videoHeight
+                    + ", TCP port " + STREAM_PORT);
         } catch (Exception error) {
             Log.e(TAG, "Unable to start screen capture", error);
             stopCapture();
@@ -91,61 +108,153 @@ public class ScreenCaptureService extends Service {
             return new Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_menu_view)
                     .setContentTitle("局域网远程控制")
-                    .setContentText("正在采集屏幕，画面传输功能开发中")
+                    .setContentText("正在编码 H.264，等待控制端连接：" + STREAM_PORT)
                     .setOngoing(true)
                     .build();
         }
         return new Notification.Builder(this)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("局域网远程控制")
-                .setContentText("正在采集屏幕，画面传输功能开发中")
+                .setContentText("正在编码 H.264，等待控制端连接：" + STREAM_PORT)
                 .setOngoing(true)
                 .build();
     }
 
-    private void startCapture() {
+    private void startCapture() throws Exception {
         DisplayMetrics metrics = new DisplayMetrics();
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         windowManager.getDefaultDisplay().getRealMetrics(metrics);
-        int width = Math.max(1, metrics.widthPixels);
-        int height = Math.max(1, metrics.heightPixels);
+        int sourceWidth = Math.max(2, metrics.widthPixels);
+        int sourceHeight = Math.max(2, metrics.heightPixels);
+        float scale = Math.min(1.0f, 1280.0f / Math.max(sourceWidth, sourceHeight));
+        videoWidth = even((int) (sourceWidth * scale));
+        videoHeight = even((int) (sourceHeight * scale));
         int density = Math.max(1, metrics.densityDpi);
 
-        imageReader = ImageReader.newInstance(width, height,
-                android.graphics.PixelFormat.RGBA_8888, 2);
-        imageReader.setOnImageAvailableListener(reader -> {
-            Image image = null;
-            try {
-                image = reader.acquireLatestImage();
-                if (image != null) {
-                    capturedFrames++;
-                    if (capturedFrames == 1 || capturedFrames % 300 == 0) {
-                        Log.i(TAG, "Captured frames: " + capturedFrames);
-                    }
-                }
-            } catch (Exception error) {
-                Log.w(TAG, "Frame acquisition failed", error);
-            } finally {
-                if (image != null) image.close();
-            }
-        }, null);
+        MediaFormat format = MediaFormat.createVideoFormat(
+                MediaFormat.MIMETYPE_VIDEO_AVC, videoWidth, videoHeight);
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfoCompat.COLOR_FORMAT_SURFACE);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, 1_500_000);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, 15);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        encoderSurface = encoder.createInputSurface();
+        encoder.start();
 
         virtualDisplay = projection.createVirtualDisplay(
-                "WRC-ScreenCapture", width, height, density,
+                "WRC-H264-Capture", videoWidth, videoHeight, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader.getSurface(), null, null);
+                encoderSurface, null, null);
         if (virtualDisplay == null) throw new IllegalStateException("创建虚拟屏幕失败");
+
+        running = true;
+        startServer();
+        Thread drainThread = new Thread(this::drainEncoder, "wrc-h264-drain");
+        drainThread.start();
+    }
+
+    private int even(int value) {
+        return Math.max(2, value & ~1);
+    }
+
+    private void startServer() throws IOException {
+        serverSocket = new ServerSocket(STREAM_PORT);
+        Thread serverThread = new Thread(() -> {
+            while (running) {
+                try {
+                    Socket accepted = serverSocket.accept();
+                    accepted.setTcpNoDelay(true);
+                    accepted.setSendBufferSize(256 * 1024);
+                    Socket previous = clientSocket;
+                    if (previous != null) {
+                        try { previous.close(); } catch (IOException ignored) { }
+                    }
+                    clientSocket = accepted;
+                    Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
+                } catch (IOException error) {
+                    if (running) Log.w(TAG, "Video accept failed", error);
+                }
+            }
+        }, "wrc-video-server");
+        serverThread.start();
+    }
+
+    private void drainEncoder() {
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        while (running && encoder != null) {
+            try {
+                int index = encoder.dequeueOutputBuffer(info, 10_000);
+                if (index == MediaCodec.INFO_TRY_AGAIN_LATER) continue;
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    Log.i(TAG, "Encoder output format: " + encoder.getOutputFormat());
+                    continue;
+                }
+                if (index < 0) continue;
+
+                ByteBuffer buffer = encoder.getOutputBuffer(index);
+                if (buffer != null && info.size > 0) {
+                    byte[] packet = new byte[info.size];
+                    buffer.position(info.offset);
+                    buffer.limit(info.offset + info.size);
+                    buffer.get(packet);
+                    sendPacket(packet, info.presentationTimeUs, info.flags);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                        encodedFrames++;
+                        if (encodedFrames == 1 || encodedFrames % 300 == 0) {
+                            Log.i(TAG, "Encoded key frames: " + encodedFrames);
+                        }
+                    }
+                }
+                encoder.releaseOutputBuffer(index, false);
+            } catch (Exception error) {
+                if (running) Log.w(TAG, "Encoder drain failed", error);
+            }
+        }
+    }
+
+    private void sendPacket(byte[] packet, long ptsUs, int flags) {
+        Socket socket = clientSocket;
+        if (socket == null || socket.isClosed()) return;
+        try {
+            DataOutputStream output = new DataOutputStream(
+                    new BufferedOutputStream(socket.getOutputStream(), 64 * 1024));
+            output.writeInt(packet.length);
+            output.writeLong(ptsUs);
+            output.writeInt(flags);
+            output.write(packet);
+            output.flush();
+        } catch (IOException error) {
+            Log.i(TAG, "Video client disconnected", error);
+            try { socket.close(); } catch (IOException ignored) { }
+            if (clientSocket == socket) clientSocket = null;
+        }
     }
 
     private void stopCapture() {
-        if (imageReader != null) {
-            imageReader.setOnImageAvailableListener(null, null);
-            imageReader.close();
-            imageReader = null;
+        running = false;
+        Socket client = clientSocket;
+        clientSocket = null;
+        if (client != null) {
+            try { client.close(); } catch (IOException ignored) { }
+        }
+        if (serverSocket != null) {
+            try { serverSocket.close(); } catch (IOException ignored) { }
+            serverSocket = null;
         }
         if (virtualDisplay != null) {
             virtualDisplay.release();
             virtualDisplay = null;
+        }
+        if (encoder != null) {
+            try { encoder.stop(); } catch (Exception ignored) { }
+            try { encoder.release(); } catch (Exception ignored) { }
+            encoder = null;
+        }
+        if (encoderSurface != null) {
+            try { encoderSurface.release(); } catch (Exception ignored) { }
+            encoderSurface = null;
         }
         if (projection != null) {
             try { projection.stop(); } catch (Exception ignored) { }
@@ -163,5 +272,9 @@ public class ScreenCaptureService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private static final class MediaCodecInfoCompat {
+        static final int COLOR_FORMAT_SURFACE = 0x7F000789;
     }
 }
