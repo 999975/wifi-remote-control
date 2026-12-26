@@ -205,6 +205,29 @@ public final class LanDiscoveryService {
         } catch (Exception ignored) { }
     }
 
+    public void sendRemoteCommand(String host, int port, String command,
+                                  java.util.function.Consumer<String> callback) {
+        workers.execute(() -> {
+            String result;
+            try (Socket socket = new Socket()) {
+                socket.connect(new java.net.InetSocketAddress(host, port), 3000);
+                socket.setSoTimeout(5000);
+                PrintWriter output = new PrintWriter(
+                        new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
+                BufferedReader input = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                output.println(command);
+                String response = input.readLine();
+                result = response != null && response.startsWith("WRC1|RESULT|OK")
+                        ? "远程指令执行成功"
+                        : response != null ? "远程设备拒绝指令：" + response : "远程设备无响应";
+            } catch (Exception error) {
+                result = "远程控制失败：" + error.getMessage();
+            }
+            callback.accept(result);
+        });
+    }
+
     public void testConnection(String host, int port, java.util.function.Consumer<String> callback) {
         workers.execute(() -> {
             String result;
