@@ -14,6 +14,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Switch;
 
 import rikka.shizuku.Shizuku;
 
@@ -39,6 +40,7 @@ public class MainActivity extends Activity {
     private final ServiceConnection userServiceConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
             remoteInputService = IRemoteInputService.Stub.asInterface(service);
+            if (lanService != null) lanService.setRemoteInputService(remoteInputService);
             try {
                 inputServiceStatus.setText(remoteInputService.ping());
             } catch (Exception error) {
@@ -48,6 +50,7 @@ public class MainActivity extends Activity {
 
         @Override public void onServiceDisconnected(ComponentName name) {
             remoteInputService = null;
+            if (lanService != null) lanService.setRemoteInputService(null);
             if (inputServiceStatus != null) inputServiceStatus.setText("Shizuku 输入服务已断开");
         }
     };
@@ -70,6 +73,8 @@ public class MainActivity extends Activity {
                 });
             }
         });
+        lanService.setAllowUnpairedControl(getPreferences(MODE_PRIVATE)
+                .getBoolean("allow_unpaired_control", false));
         lanService.start();
     }
 
@@ -158,6 +163,22 @@ public class MainActivity extends Activity {
         devicesView.setPadding(dp(10), dp(10), dp(10), dp(10));
         root.addView(devicesView, params());
 
+        Switch unpairedControl = new Switch(this);
+        unpairedControl.setText("允许未配对设备直接控制（同一 Wi-Fi）");
+        unpairedControl.setTextSize(15);
+        unpairedControl.setPadding(0, dp(14), 0, dp(8));
+        unpairedControl.setChecked(getPreferences(MODE_PRIVATE)
+                .getBoolean("allow_unpaired_control", false));
+        unpairedControl.setOnCheckedChangeListener((button, checked) -> {
+            getPreferences(MODE_PRIVATE).edit()
+                    .putBoolean("allow_unpaired_control", checked).apply();
+            if (lanService != null) lanService.setAllowUnpairedControl(checked);
+            lanStatus.setText(checked
+                    ? "未配对控制已开启：同一 Wi-Fi 子网内的设备可发送点击、滑动和导航按键"
+                    : "未配对控制已关闭：只允许设备发现和连接测试");
+        });
+        root.addView(unpairedControl, params());
+
         TextView manualTitle = new TextView(this);
         manualTitle.setText("手动连接设备 IP");
         manualTitle.setTextSize(15);
@@ -226,6 +247,7 @@ public class MainActivity extends Activity {
                 return;
             }
             if (remoteInputService != null) {
+                if (lanService != null) lanService.setRemoteInputService(remoteInputService);
                 inputServiceStatus.setText("Shizuku 输入服务已连接");
                 return;
             }
