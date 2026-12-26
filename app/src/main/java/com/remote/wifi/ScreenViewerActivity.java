@@ -70,9 +70,14 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private Thread receiveThread;
 
     private void enterImmersiveMode() {
-        // 使用系统状态栏和底部导航栏，不再强制沉浸式隐藏导航栏。
-        getWindow().getDecorView().setSystemUiVisibility(
-                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        // Android 7.0+沉浸式全屏：隐藏状态栏和底部导航栏，避免系统栏挤占远程画面。
+        final int flags = android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
             params.layoutInDisplayCutoutMode =
@@ -594,28 +599,22 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /**
-     * Fit the decoded video inside the available viewer area without stretching.
-     * The SurfaceView is centered and letterboxed when the device aspect ratios differ.
+     * Keep the remote display surface edge-to-edge. The decoder scales its output
+     * to the full viewer surface so the controller screen is filled without
+     * letterbox margins; touch coordinates use this same surface area.
      */
     private void fitSurfaceToVideo() {
-        if (viewerRoot == null || surfaceView == null
-                || videoWidth < 2 || videoHeight < 2) return;
+        if (viewerRoot == null || surfaceView == null) return;
         int rootWidth = viewerRoot.getWidth();
         int rootHeight = viewerRoot.getHeight();
         if (rootWidth <= 0 || rootHeight <= 0) return;
-        if (rootWidth == lastFitRootWidth && rootHeight == lastFitRootHeight
-                && videoWidth == lastFitVideoWidth && videoHeight == lastFitVideoHeight) return;
-
-        float scale = Math.min(rootWidth / (float) videoWidth,
-                rootHeight / (float) videoHeight);
-        int fittedWidth = Math.max(2, Math.round(videoWidth * scale));
-        int fittedHeight = Math.max(2, Math.round(videoHeight * scale));
         android.widget.FrameLayout.LayoutParams params =
                 (android.widget.FrameLayout.LayoutParams) surfaceView.getLayoutParams();
-        if (params.width != fittedWidth || params.height != fittedHeight
+        if (params.width != android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                || params.height != android.widget.FrameLayout.LayoutParams.MATCH_PARENT
                 || params.gravity != android.view.Gravity.CENTER) {
-            params.width = fittedWidth;
-            params.height = fittedHeight;
+            params.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT;
+            params.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT;
             params.gravity = android.view.Gravity.CENTER;
             surfaceView.setLayoutParams(params);
         }
