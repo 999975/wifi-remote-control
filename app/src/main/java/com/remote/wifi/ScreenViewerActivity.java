@@ -268,6 +268,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         DatagramSocket udp = null;
         try {
             udp = new DatagramSocket();
+            // Increase the receive queue so brief decoder or scheduler delays are less
+            // likely to overflow the OS UDP buffer; the wire protocol is unchanged.
+            udp.setReceiveBufferSize(512 * 1024);
             udp.setSoTimeout(700);
             udp.connect(InetAddress.getByName(host), UDP_PORT);
             byte[] hello = ByteBuffer.allocate(8)
@@ -305,6 +308,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         DatagramSocket udp = activeUdpSocket;
         if (udp == null) throw new IOException("低延迟传输通道未建立");
         byte[] buffer = new byte[UDP_DATAGRAM_BYTES];
+        DatagramPacket incoming = new DatagramPacket(buffer, buffer.length);
         int activeFrameId = Integer.MIN_VALUE;
         int highestSeenFrameId = Integer.MIN_VALUE;
         boolean needKeyFrame = true;
@@ -319,9 +323,10 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         long statsDecodedFrames = 0L;
         long statsLossEvents = 0L;
         while (running && !udp.isClosed()) {
-            DatagramPacket datagram = new DatagramPacket(buffer, buffer.length);
+            incoming.setLength(buffer.length);
             try {
-                udp.receive(datagram);
+                udp.receive(incoming);
+                DatagramPacket datagram = incoming;
             } catch (java.net.SocketTimeoutException timeout) {
                 continue;
             }
