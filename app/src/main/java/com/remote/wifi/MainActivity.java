@@ -384,16 +384,23 @@ public class MainActivity extends Activity {
         });
         content.addView(stop, matchWrap());
 
-        addHeading(content, "输入控制权限", "使用 Shizuku 执行受限的点击、滑动和导航操作");
+        addHeading(content, "远程输入控制", "通过 Android 无障碍服务执行点击、滑动和导航");
         LinearLayout inputCard = card();
-        inputServiceStatus = new TextView(this);
-        inputServiceStatus.setText("Shizuku 输入服务：尚未连接");
-        inputServiceStatus.setTextSize(14);
-        inputServiceStatus.setTextColor(Color.rgb(65, 72, 84));
-        inputCard.addView(inputServiceStatus, matchWrap());
-        Button bind = makeButton("连接 Shizuku 输入服务");
-        bind.setOnClickListener(v -> bindInputService());
-        inputCard.addView(bind, matchWrap());
+        TextView accessibilityStatus = new TextView(this);
+        accessibilityStatus.setText(isAccessibilityEnabled()
+                ? "无障碍服务：系统已开启，请确保服务正在运行"
+                : "无障碍服务：尚未开启");
+        accessibilityStatus.setTextSize(14);
+        accessibilityStatus.setTextColor(Color.rgb(65, 72, 84));
+        inputCard.addView(accessibilityStatus, matchWrap());
+        Button enableAccessibility = makeButton("开启无障碍控制");
+        enableAccessibility.setOnClickListener(v -> {
+            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+            catch (Exception error) {
+                accessibilityStatus.setText("无法打开无障碍设置，请在系统设置中手动开启。");
+            }
+        });
+        inputCard.addView(enableAccessibility, matchWrap());
         content.addView(inputCard, matchWrap());
         return page;
     }
@@ -403,57 +410,15 @@ public class MainActivity extends Activity {
         LinearLayout content = pageContent(page);
         addHeading(content, "设置", "连接、安全与屏幕画面传输");
 
-        LinearLayout shizukuCard = card();
-        TextView shizukuTitle = new TextView(this);
-        shizukuTitle.setText("Shizuku 服务");
-        shizukuTitle.setTextSize(16);
-        shizukuTitle.setTypeface(null, 1);
-        shizukuTitle.setTextColor(Color.rgb(40, 45, 55));
-        shizukuCard.addView(shizukuTitle, matchWrap());
-        shizukuStatus = new TextView(this);
-        shizukuStatus.setTextSize(14);
-        shizukuStatus.setTextColor(Color.rgb(95, 103, 117));
-        shizukuStatus.setPadding(0, dp(8), 0, dp(8));
-        shizukuCard.addView(shizukuStatus, matchWrap());
-        inputServiceStatus = new TextView(this);
-        inputServiceStatus.setText("Shizuku 输入服务：尚未连接");
-        inputServiceStatus.setTextSize(13);
-        inputServiceStatus.setTextColor(Color.rgb(95, 103, 117));
-        inputServiceStatus.setPadding(0, dp(4), 0, dp(8));
-        shizukuCard.addView(inputServiceStatus, matchWrap());
-        Button check = makeButton("检查 Shizuku 授权");
-        check.setOnClickListener(v -> refreshShizukuStatus());
-        shizukuCard.addView(check, matchWrap());
-        Button authorize = makeButton("请求 Shizuku 授权");
-        authorize.setOnClickListener(v -> requestShizukuPermission());
-        shizukuCard.addView(authorize, matchWrap());
-        Button bind = makeButton("连接输入服务");
-        bind.setOnClickListener(v -> bindInputService());
-        shizukuCard.addView(bind, matchWrap());
-        Button testBack = makeButton("测试返回键");
-        testBack.setOnClickListener(v -> sendTestKey(4));
-        shizukuCard.addView(testBack, matchWrap());
-        content.addView(shizukuCard, matchWrap());
-
-        addHeading(content, "无障碍控制", "优先使用 Android 无障碍手势，Shizuku 作为备用方式");
+        addHeading(content, "无障碍控制", "远程点击、滑动、导航和读取控件统一使用无障碍服务");
         LinearLayout accessibilityCard = card();
         TextView accessibilityStatus = new TextView(this);
         accessibilityStatus.setTextSize(13);
         accessibilityStatus.setTextColor(Color.rgb(75, 82, 94));
         accessibilityStatus.setText(isAccessibilityEnabled()
-                ? "无障碍服务：系统已开启；实际连接状态以服务运行为准"
+                ? "无障碍服务：系统已开启；请确认服务处于运行状态"
                 : "无障碍服务：尚未开启，请进入系统设置手动授权");
         accessibilityCard.addView(accessibilityStatus, matchWrap());
-        Switch preferAccessibility = new Switch(this);
-        preferAccessibility.setText("优先使用无障碍控制（推荐）");
-        preferAccessibility.setTextSize(14);
-        preferAccessibility.setTextColor(Color.rgb(45, 51, 62));
-        preferAccessibility.setChecked(getSharedPreferences("remote_control_settings", MODE_PRIVATE)
-                .getBoolean("prefer_accessibility", true));
-        preferAccessibility.setOnCheckedChangeListener((button, checked) ->
-                getSharedPreferences("remote_control_settings", MODE_PRIVATE).edit()
-                        .putBoolean("prefer_accessibility", checked).apply());
-        accessibilityCard.addView(preferAccessibility, matchWrap());
         Button enableAccessibility = makeButton("打开无障碍服务设置");
         enableAccessibility.setOnClickListener(v -> {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
@@ -463,7 +428,7 @@ public class MainActivity extends Activity {
         });
         accessibilityCard.addView(enableAccessibility, matchWrap());
         TextView accessibilityHint = new TextView(this);
-        accessibilityHint.setText("点击和滑动优先由无障碍服务执行；还可读取当前窗口的文字、控件类型、资源 ID 和位置。无障碍不可用时，触控操作自动回退到已授权的 Shizuku。");
+        accessibilityHint.setText("所有远程输入指令仅由无障碍服务执行，不再回退到 Shizuku。屏幕画面仍由系统屏幕采集服务传输。部分游戏或自绘界面可能不提供可访问控件。");
         accessibilityHint.setTextSize(12);
         accessibilityHint.setTextColor(Color.rgb(125, 132, 145));
         accessibilityHint.setPadding(0, dp(7), 0, 0);
