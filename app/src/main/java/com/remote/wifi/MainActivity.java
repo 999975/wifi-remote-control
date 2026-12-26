@@ -197,6 +197,37 @@ public class MainActivity extends Activity {
         connect.setOnClickListener(v -> testManualConnection());
         root.addView(connect, params());
 
+        TextView remoteTitle = new TextView(this);
+        remoteTitle.setText("远程控制（输入对方 IP，端口 38472）");
+        remoteTitle.setTextSize(16);
+        remoteTitle.setPadding(0, dp(18), 0, dp(6));
+        root.addView(remoteTitle, params());
+
+        Button remoteBack = new Button(this);
+        remoteBack.setText("远程返回键");
+        remoteBack.setOnClickListener(v -> sendRemoteCommand("WRC1|KEY|4"));
+        root.addView(remoteBack, params());
+
+        Button remoteHome = new Button(this);
+        remoteHome.setText("远程主页键");
+        remoteHome.setOnClickListener(v -> sendRemoteCommand("WRC1|KEY|3"));
+        root.addView(remoteHome, params());
+
+        Button remoteEnter = new Button(this);
+        remoteEnter.setText("远程确认键");
+        remoteEnter.setOnClickListener(v -> sendRemoteCommand("WRC1|KEY|66"));
+        root.addView(remoteEnter, params());
+
+        Button remoteCenterTap = new Button(this);
+        remoteCenterTap.setText("远程点击屏幕中央");
+        remoteCenterTap.setOnClickListener(v -> sendRemoteCommand("WRC1|TAP|5000|5000"));
+        root.addView(remoteCenterTap, params());
+
+        Button remoteSwipe = new Button(this);
+        remoteSwipe.setText("远程向上滑动");
+        remoteSwipe.setOnClickListener(v -> sendRemoteCommand("WRC1|SWIPE|5000|7500|5000|2500|350"));
+        root.addView(remoteSwipe, params());
+
         TextView note = new TextView(this);
         note.setText("当前阶段：设备发现、TCP 连通性与 Shizuku 输入服务连接。尚未接入画面传输。");
         note.setTextSize(12);
@@ -282,6 +313,21 @@ public class MainActivity extends Activity {
         if (manager != null) {
             startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_PROJECTION);
         }
+    }
+
+    private void sendRemoteCommand(String command) {
+        String host = ipInput.getText().toString().trim();
+        if (host.length() == 0) {
+            lanStatus.setText("请先输入被控设备的局域网 IP");
+            return;
+        }
+        if (lanService == null) {
+            lanStatus.setText("局域网服务尚未启动");
+            return;
+        }
+        lanStatus.setText("正在发送远程指令…");
+        lanService.sendRemoteCommand(host, 38472, command,
+                result -> runOnUiThread(() -> lanStatus.setText(result)));
     }
 
     private void testManualConnection() {
