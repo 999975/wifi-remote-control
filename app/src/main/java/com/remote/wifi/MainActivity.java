@@ -6,23 +6,32 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.Gravity;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.widget.Switch;
+import android.widget.ScrollView;
 import android.widget.Spinner;
-import android.widget.ArrayAdapter;
+import android.widget.Switch;
+import android.widget.TextView;
 
 import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
     private static final int REQUEST_SHIZUKU = 2002;
     private static final int REQUEST_PROJECTION = 2001;
+    private static final int[] FPS_VALUES = {15, 24, 30, 60};
+    private static final int[] BITRATE_VALUES = {1000000, 2000000, 3000000, 4000000, 6000000, 8000000, 12000000};
+
     private TextView shizukuStatus;
     private TextView inputServiceStatus;
     private TextView projectionStatus;
@@ -31,8 +40,10 @@ public class MainActivity extends Activity {
     private EditText ipInput;
     private Spinner bitrateSpinner;
     private Spinner fpsSpinner;
-    private static final int[] FPS_VALUES = {15, 24, 30, 60};
-    private static final int[] BITRATE_VALUES = {1000000, 2000000, 3000000, 4000000, 6000000, 8000000, 12000000};
+    private FrameLayout pageHost;
+    private LinearLayout bottomNav;
+    private int selectedTab = 0;
+
     private LanDiscoveryService lanService;
     private IRemoteInputService remoteInputService;
     private Shizuku.UserServiceArgs userServiceArgs;
@@ -96,71 +107,269 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        getWindow().setStatusBarColor(Color.rgb(246, 247, 250));
+        getWindow().setNavigationBarColor(Color.WHITE);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(24), dp(20), dp(20));
-        root.setGravity(Gravity.TOP);
+        root.setBackgroundColor(Color.rgb(246, 247, 250));
 
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(20), dp(12), dp(20), dp(12));
+        header.setBackgroundColor(Color.WHITE);
         TextView title = new TextView(this);
         title.setText("局域网远程控制");
-        title.setTextSize(24);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title, params());
+        title.setTextColor(Color.rgb(35, 39, 47));
+        title.setTextSize(21);
+        title.setTypeface(null, 1);
+        header.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1));
+        TextView menu = new TextView(this);
+        menu.setText("⋮");
+        menu.setTextSize(28);
+        menu.setTextColor(Color.rgb(80, 88, 102));
+        menu.setGravity(Gravity.CENTER);
+        header.addView(menu, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        root.addView(header);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Android 7.0+ · 同一 Wi-Fi 双向连接");
-        subtitle.setGravity(Gravity.CENTER);
-        root.addView(subtitle, params());
+        pageHost = new FrameLayout(this);
+        root.addView(pageHost, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-        shizukuStatus = new TextView(this);
-        shizukuStatus.setTextSize(16);
-        shizukuStatus.setPadding(0, dp(22), 0, dp(8));
-        root.addView(shizukuStatus, params());
+        bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setBackgroundColor(Color.WHITE);
+        bottomNav.setElevation(dp(8));
+        root.addView(bottomNav, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(62)));
 
-        Button check = new Button(this);
-        check.setText("检查 Shizuku 授权");
-        check.setOnClickListener(v -> refreshShizukuStatus());
-        root.addView(check, params());
+        setContentView(root);
+        buildBottomNavigation();
+        showTab(0);
+    }
 
-        Button authorize = new Button(this);
-        authorize.setText("请求 Shizuku 授权");
-        authorize.setOnClickListener(v -> requestShizukuPermission());
-        root.addView(authorize, params());
+    private void buildBottomNavigation() {
+        bottomNav.removeAllViews();
+        String[] labels = {"连接", "共享屏幕", "设置"};
+        String[] symbols = {"⌁", "▣", "⚙"};
+        for (int i = 0; i < labels.length; i++) {
+            final int tab = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            TextView icon = new TextView(this);
+            icon.setText(symbols[i]);
+            icon.setTextSize(21);
+            icon.setGravity(Gravity.CENTER);
+            TextView text = new TextView(this);
+            text.setText(labels[i]);
+            text.setTextSize(11);
+            text.setGravity(Gravity.CENTER);
+            item.addView(icon);
+            item.addView(text);
+            item.setOnClickListener(v -> showTab(tab));
+            bottomNav.addView(item, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        }
+        updateNavigationColors();
+    }
 
-        inputServiceStatus = new TextView(this);
-        inputServiceStatus.setText("远程输入：尚未连接");
-        inputServiceStatus.setPadding(0, dp(10), 0, dp(4));
-        root.addView(inputServiceStatus, params());
+    private void updateNavigationColors() {
+        for (int i = 0; i < bottomNav.getChildCount(); i++) {
+            LinearLayout item = (LinearLayout) bottomNav.getChildAt(i);
+            int color = i == selectedTab ? Color.rgb(55, 105, 210) : Color.rgb(125, 131, 143);
+            for (int j = 0; j < item.getChildCount(); j++) {
+                ((TextView) item.getChildAt(j)).setTextColor(color);
+            }
+        }
+    }
 
-        Button bindInput = new Button(this);
-        bindInput.setText("连接 Shizuku 输入服务");
-        bindInput.setOnClickListener(v -> bindInputService());
-        root.addView(bindInput, params());
+    private void showTab(int tab) {
+        selectedTab = tab;
+        updateNavigationColors();
+        pageHost.removeAllViews();
+        View page;
+        if (tab == 0) page = buildConnectionPage();
+        else if (tab == 1) page = buildSharePage();
+        else page = buildSettingsPage();
+        pageHost.addView(page, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
 
-        Button testBack = new Button(this);
-        testBack.setText("测试发送返回键");
-        testBack.setOnClickListener(v -> sendTestKey(4));
-        root.addView(testBack, params());
+    private ScrollView createPage() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(18), dp(16), dp(22));
+        scroll.addView(content);
+        scroll.setTag(content);
+        return scroll;
+    }
 
-        Button testHome = new Button(this);
-        testHome.setText("测试发送主页键");
-        testHome.setOnClickListener(v -> sendTestKey(3));
-        root.addView(testHome, params());
+    private LinearLayout pageContent(ScrollView page) {
+        return (LinearLayout) page.getTag();
+    }
 
+    private View buildConnectionPage() {
+        ScrollView page = createPage();
+        LinearLayout content = pageContent(page);
+
+        addHeading(content, "连接到设备", "输入对方设备的局域网 IP 地址");
+        LinearLayout connectCard = card();
+        connectCard.setGravity(Gravity.CENTER_VERTICAL);
+        connectCard.setPadding(dp(14), dp(8), dp(8), dp(8));
+        ipInput = new EditText(this);
+        ipInput.setSingleLine(true);
+        ipInput.setTextSize(17);
+        ipInput.setTextColor(Color.rgb(38, 43, 52));
+        ipInput.setHint("例如：192.168.1.100");
+        ipInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        ipInput.setBackgroundColor(Color.TRANSPARENT);
+        connectCard.addView(ipInput, new LinearLayout.LayoutParams(0, dp(52), 1));
+        TextView connect = new TextView(this);
+        connect.setText("→");
+        connect.setTextSize(30);
+        connect.setTextColor(Color.WHITE);
+        connect.setGravity(Gravity.CENTER);
+        connect.setBackground(round(Color.rgb(55, 105, 210), dp(12)));
+        connectCard.addView(connect, new LinearLayout.LayoutParams(dp(52), dp(48)));
+        connect.setOnClickListener(v -> openRemoteScreen());
+        content.addView(connectCard, matchWrap());
+
+        Button test = makeButton("测试局域网连接");
+        test.setOnClickListener(v -> testManualConnection());
+        content.addView(test, matchWrap());
+
+        addHeading(content, "快速操作", "连接成功后可发送导航和触控指令");
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.addView(makeSmallAction("返回", () -> sendRemoteCommand("WRC1|KEY|4")),
+                new LinearLayout.LayoutParams(0, dp(68), 1));
+        controls.addView(makeSmallAction("主页", () -> sendRemoteCommand("WRC1|KEY|3")),
+                new LinearLayout.LayoutParams(0, dp(68), 1));
+        controls.addView(makeSmallAction("确认", () -> sendRemoteCommand("WRC1|KEY|66")),
+                new LinearLayout.LayoutParams(0, dp(68), 1));
+        content.addView(controls, matchWrap());
+
+        LinearLayout moreControls = new LinearLayout(this);
+        moreControls.setOrientation(LinearLayout.HORIZONTAL);
+        moreControls.addView(makeSmallAction("点击屏幕中央",
+                () -> sendRemoteCommand("WRC1|TAP|5000|5000")),
+                new LinearLayout.LayoutParams(0, dp(68), 1));
+        moreControls.addView(makeSmallAction("向上滑动",
+                () -> sendRemoteCommand("WRC1|SWIPE|5000|7500|5000|2500|350")),
+                new LinearLayout.LayoutParams(0, dp(68), 1));
+        content.addView(moreControls, matchWrap());
+
+        addHeading(content, "附近设备", "自动发现同一 Wi-Fi 下的设备");
+        LinearLayout deviceCard = card();
+        devicesView = new TextView(this);
+        devicesView.setText("正在搜索设备…");
+        devicesView.setTextSize(14);
+        devicesView.setTextColor(Color.rgb(65, 72, 84));
+        devicesView.setPadding(dp(4), dp(8), dp(4), dp(8));
+        deviceCard.addView(devicesView, matchWrap());
+        content.addView(deviceCard, matchWrap());
+
+        lanStatus = new TextView(this);
+        lanStatus.setText("局域网服务正在启动…");
+        lanStatus.setTextSize(13);
+        lanStatus.setTextColor(Color.rgb(95, 103, 117));
+        lanStatus.setPadding(dp(4), dp(10), dp(4), dp(8));
+        content.addView(lanStatus, matchWrap());
+
+        Button view = makeButton("查看对方实时屏幕");
+        view.setOnClickListener(v -> openRemoteScreen());
+        content.addView(view, matchWrap());
+        return page;
+    }
+
+    private View buildSharePage() {
+        ScrollView page = createPage();
+        LinearLayout content = pageContent(page);
+        addHeading(content, "共享本机屏幕", "允许同一 Wi-Fi 下的设备查看并控制本机");
+
+        LinearLayout statusCard = card();
+        TextView stateTitle = new TextView(this);
+        stateTitle.setText("屏幕采集状态");
+        stateTitle.setTextSize(16);
+        stateTitle.setTypeface(null, 1);
+        stateTitle.setTextColor(Color.rgb(40, 45, 55));
+        statusCard.addView(stateTitle, matchWrap());
         projectionStatus = new TextView(this);
-        projectionStatus.setText("屏幕采集：尚未授权");
-        projectionStatus.setTextSize(16);
-        projectionStatus.setPadding(0, dp(16), 0, dp(8));
-        root.addView(projectionStatus, params());
+        projectionStatus.setText("尚未授权屏幕采集");
+        projectionStatus.setTextSize(14);
+        projectionStatus.setTextColor(Color.rgb(95, 103, 117));
+        projectionStatus.setPadding(0, dp(10), 0, dp(4));
+        statusCard.addView(projectionStatus, matchWrap());
+        content.addView(statusCard, matchWrap());
 
-        TextView bitrateTitle = new TextView(this);
-        bitrateTitle.setText("屏幕传输码率");
-        bitrateTitle.setTextSize(15);
-        bitrateTitle.setPadding(0, dp(10), 0, dp(2));
-        root.addView(bitrateTitle, params());
+        Button start = makeButton("开始共享屏幕");
+        start.setOnClickListener(v -> requestProjection());
+        content.addView(start, matchWrap());
+        Button stop = makeButton("停止共享屏幕");
+        stop.setOnClickListener(v -> {
+            Intent service = new Intent(this, ScreenCaptureService.class);
+            service.setAction(ScreenCaptureService.ACTION_STOP);
+            startService(service);
+            projectionStatus.setText("已请求停止屏幕采集");
+        });
+        content.addView(stop, matchWrap());
 
+        addHeading(content, "输入控制权限", "使用 Shizuku 执行受限的点击、滑动和导航按键");
+        LinearLayout inputCard = card();
+        inputServiceStatus = new TextView(this);
+        inputServiceStatus.setText("Shizuku 输入服务：尚未连接");
+        inputServiceStatus.setTextSize(14);
+        inputServiceStatus.setTextColor(Color.rgb(65, 72, 84));
+        inputCard.addView(inputServiceStatus, matchWrap());
+        Button bind = makeButton("连接 Shizuku 输入服务");
+        bind.setOnClickListener(v -> bindInputService());
+        inputCard.addView(bind, matchWrap());
+        content.addView(inputCard, matchWrap());
+        return page;
+    }
+
+    private View buildSettingsPage() {
+        ScrollView page = createPage();
+        LinearLayout content = pageContent(page);
+        addHeading(content, "设置", "连接、安全与屏幕传输");
+
+        LinearLayout shizukuCard = card();
+        TextView shizukuTitle = new TextView(this);
+        shizukuTitle.setText("Shizuku 服务");
+        shizukuTitle.setTextSize(16);
+        shizukuTitle.setTypeface(null, 1);
+        shizukuTitle.setTextColor(Color.rgb(40, 45, 55));
+        shizukuCard.addView(shizukuTitle, matchWrap());
+        shizukuStatus = new TextView(this);
+        shizukuStatus.setTextSize(14);
+        shizukuStatus.setTextColor(Color.rgb(95, 103, 117));
+        shizukuStatus.setPadding(0, dp(8), 0, dp(8));
+        shizukuCard.addView(shizukuStatus, matchWrap());
+        Button check = makeButton("检查 Shizuku 授权");
+        check.setOnClickListener(v -> refreshShizukuStatus());
+        shizukuCard.addView(check, matchWrap());
+        Button authorize = makeButton("请求 Shizuku 授权");
+        authorize.setOnClickListener(v -> requestShizukuPermission());
+        shizukuCard.addView(authorize, matchWrap());
+        Button bind = makeButton("连接输入服务");
+        bind.setOnClickListener(v -> bindInputService());
+        shizukuCard.addView(bind, matchWrap());
+        Button testBack = makeButton("测试返回键");
+        testBack.setOnClickListener(v -> sendTestKey(4));
+        shizukuCard.addView(testBack, matchWrap());
+        content.addView(shizukuCard, matchWrap());
+
+        addHeading(content, "屏幕传输", "根据网络质量调整画质和流畅度");
+        LinearLayout videoCard = card();
+        addLabel(videoCard, "传输码率");
         bitrateSpinner = new Spinner(this);
-        String[] bitrateLabels = {"1 Mbps（省流量）", "2 Mbps（默认）", "3 Mbps", "4 Mbps（更清晰）", "6 Mbps（高画质）", "8 Mbps", "12 Mbps（最高）"};
+        String[] bitrateLabels = {"1 Mbps（省流量）", "2 Mbps（默认）", "3 Mbps", "4 Mbps（更清晰）",
+                "6 Mbps（高画质）", "8 Mbps", "12 Mbps（最高）"};
         ArrayAdapter<String> bitrateAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item, bitrateLabels);
         bitrateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -171,22 +380,16 @@ public class MainActivity extends Activity {
             if (BITRATE_VALUES[i] == savedBitrate) selectedBitrate = i;
         }
         bitrateSpinner.setSelection(selectedBitrate);
-        bitrateSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> parent,
-                    android.view.View view, int position, long id) {
+        bitrateSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 getPreferences(MODE_PRIVATE).edit()
                         .putInt("screen_bitrate_bps", BITRATE_VALUES[position]).apply();
             }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
-        root.addView(bitrateSpinner, params());
+        videoCard.addView(bitrateSpinner, matchWrap());
 
-        TextView fpsTitle = new TextView(this);
-        fpsTitle.setText("屏幕传输帧率");
-        fpsTitle.setTextSize(15);
-        fpsTitle.setPadding(0, dp(10), 0, dp(2));
-        root.addView(fpsTitle, params());
-
+        addLabel(videoCard, "传输帧率");
         fpsSpinner = new Spinner(this);
         String[] fpsLabels = {"15 FPS（省流量）", "24 FPS（流畅）", "30 FPS（默认）", "60 FPS（高帧率）"};
         ArrayAdapter<String> fpsAdapter = new ArrayAdapter<>(this,
@@ -199,127 +402,53 @@ public class MainActivity extends Activity {
             if (FPS_VALUES[i] == savedFps) selectedFps = i;
         }
         fpsSpinner.setSelection(selectedFps);
-        fpsSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> parent,
-                    android.view.View view, int position, long id) {
+        fpsSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 getPreferences(MODE_PRIVATE).edit()
                         .putInt("screen_fps", FPS_VALUES[position]).apply();
             }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
-        root.addView(fpsSpinner, params());
+        videoCard.addView(fpsSpinner, matchWrap());
+        content.addView(videoCard, matchWrap());
 
-        Button projection = new Button(this);
-        projection.setText("授权屏幕采集");
-        projection.setOnClickListener(v -> requestProjection());
-        root.addView(projection, params());
-
-        Button stopProjection = new Button(this);
-        stopProjection.setText("停止屏幕采集");
-        stopProjection.setOnClickListener(v -> {
-            Intent service = new Intent(this, ScreenCaptureService.class);
-            service.setAction(ScreenCaptureService.ACTION_STOP);
-            startService(service);
-            projectionStatus.setText("屏幕采集：已请求停止");
-        });
-        root.addView(stopProjection, params());
-
-        lanStatus = new TextView(this);
-        lanStatus.setTextSize(16);
-        lanStatus.setPadding(0, dp(22), 0, dp(8));
-        root.addView(lanStatus, params());
-
-        devicesView = new TextView(this);
-        devicesView.setTextSize(15);
-        devicesView.setText("正在搜索设备…");
-        devicesView.setPadding(dp(10), dp(10), dp(10), dp(10));
-        root.addView(devicesView, params());
-
+        addHeading(content, "局域网访问", "未配对直连只适合可信任的 Wi-Fi 网络");
+        LinearLayout accessCard = card();
         Switch unpairedControl = new Switch(this);
-        unpairedControl.setText("允许未配对设备直接控制（同一 Wi-Fi）");
+        unpairedControl.setText("允许未配对设备直接控制");
         unpairedControl.setTextSize(15);
-        unpairedControl.setPadding(0, dp(14), 0, dp(8));
+        unpairedControl.setTextColor(Color.rgb(45, 51, 62));
         unpairedControl.setChecked(getPreferences(MODE_PRIVATE)
                 .getBoolean("allow_unpaired_control", false));
         unpairedControl.setOnCheckedChangeListener((button, checked) -> {
             getPreferences(MODE_PRIVATE).edit()
                     .putBoolean("allow_unpaired_control", checked).apply();
             if (lanService != null) lanService.setAllowUnpairedControl(checked);
-            lanStatus.setText(checked
+            if (lanStatus != null) lanStatus.setText(checked
                     ? "未配对控制已开启：同一 Wi-Fi 子网内的设备可发送点击、滑动和导航按键"
                     : "未配对控制已关闭：只允许设备发现和连接测试");
         });
-        root.addView(unpairedControl, params());
+        accessCard.addView(unpairedControl, matchWrap());
+        TextView warning = new TextView(this);
+        warning.setText("开启后，同一 Wi-Fi 子网内无需配对即可发送控制指令。请勿在公共 Wi-Fi 下启用。");
+        warning.setTextSize(12);
+        warning.setTextColor(Color.rgb(130, 88, 45));
+        warning.setPadding(0, dp(8), 0, 0);
+        accessCard.addView(warning, matchWrap());
+        content.addView(accessCard, matchWrap());
 
-        TextView manualTitle = new TextView(this);
-        manualTitle.setText("手动连接设备 IP");
-        manualTitle.setTextSize(15);
-        manualTitle.setPadding(0, dp(12), 0, dp(4));
-        root.addView(manualTitle, params());
+        return page;
+    }
 
-        ipInput = new EditText(this);
-        ipInput.setSingleLine(true);
-        ipInput.setHint("例如：192.168.1.100");
-        ipInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        root.addView(ipInput, params());
-
-        Button connect = new Button(this);
-        connect.setText("测试连接（端口 38472）");
-        connect.setOnClickListener(v -> testManualConnection());
-        root.addView(connect, params());
-
-        TextView remoteTitle = new TextView(this);
-        remoteTitle.setText("远程控制（输入对方 IP，端口 38472）");
-        remoteTitle.setTextSize(16);
-        remoteTitle.setPadding(0, dp(18), 0, dp(6));
-        root.addView(remoteTitle, params());
-
-        Button remoteBack = new Button(this);
-        remoteBack.setText("远程返回键");
-        remoteBack.setOnClickListener(v -> sendRemoteCommand("WRC1|KEY|4"));
-        root.addView(remoteBack, params());
-
-        Button remoteHome = new Button(this);
-        remoteHome.setText("远程主页键");
-        remoteHome.setOnClickListener(v -> sendRemoteCommand("WRC1|KEY|3"));
-        root.addView(remoteHome, params());
-
-        Button remoteEnter = new Button(this);
-        remoteEnter.setText("远程确认键");
-        remoteEnter.setOnClickListener(v -> sendRemoteCommand("WRC1|KEY|66"));
-        root.addView(remoteEnter, params());
-
-        Button remoteCenterTap = new Button(this);
-        remoteCenterTap.setText("远程点击屏幕中央");
-        remoteCenterTap.setOnClickListener(v -> sendRemoteCommand("WRC1|TAP|5000|5000"));
-        root.addView(remoteCenterTap, params());
-
-        Button remoteSwipe = new Button(this);
-        remoteSwipe.setText("远程向上滑动");
-        remoteSwipe.setOnClickListener(v -> sendRemoteCommand("WRC1|SWIPE|5000|7500|5000|2500|350"));
-        root.addView(remoteSwipe, params());
-
-        Button viewScreen = new Button(this);
-        viewScreen.setText("查看对方实时屏幕");
-        viewScreen.setOnClickListener(v -> {
-            String host = ipInput.getText().toString().trim();
-            if (host.isEmpty()) {
-                lanStatus.setText("请先输入正在采集屏幕的设备 IP");
-                return;
-            }
-            Intent viewer = new Intent(this, ScreenViewerActivity.class);
-            viewer.putExtra(ScreenViewerActivity.EXTRA_HOST, host);
-            startActivity(viewer);
-        });
-        root.addView(viewScreen, params());
-
-        TextView note = new TextView(this);
-        note.setText("当前支持：同一 Wi-Fi 下远程输入与 H.264 屏幕流（视频端口 38473）。被控端需先授权屏幕采集，并开启未配对访问开关。");
-        note.setTextSize(12);
-        note.setPadding(0, dp(14), 0, 0);
-        root.addView(note, params());
-        setContentView(root);
+    private void openRemoteScreen() {
+        String host = ipInput == null ? "" : ipInput.getText().toString().trim();
+        if (host.isEmpty()) {
+            if (lanStatus != null) lanStatus.setText("请先输入正在共享屏幕的设备 IP");
+            return;
+        }
+        Intent viewer = new Intent(this, ScreenViewerActivity.class);
+        viewer.putExtra(ScreenViewerActivity.EXTRA_HOST, host);
+        startActivity(viewer);
     }
 
     private void refreshShizukuStatus() {
@@ -402,13 +531,13 @@ public class MainActivity extends Activity {
     }
 
     private void sendRemoteCommand(String command) {
-        String host = ipInput.getText().toString().trim();
+        String host = ipInput == null ? "" : ipInput.getText().toString().trim();
         if (host.length() == 0) {
-            lanStatus.setText("请先输入被控设备的局域网 IP");
+            if (lanStatus != null) lanStatus.setText("请先输入被控设备的局域网 IP");
             return;
         }
         if (lanService == null) {
-            lanStatus.setText("局域网服务尚未启动");
+            if (lanStatus != null) lanStatus.setText("局域网服务尚未启动");
             return;
         }
         lanStatus.setText("正在发送远程指令…");
@@ -417,7 +546,7 @@ public class MainActivity extends Activity {
     }
 
     private void testManualConnection() {
-        String host = ipInput.getText().toString().trim();
+        String host = ipInput == null ? "" : ipInput.getText().toString().trim();
         if (host.length() == 0) {
             lanStatus.setText("请先输入对方设备的局域网 IP");
             return;
@@ -442,11 +571,8 @@ public class MainActivity extends Activity {
                 int fps = getPreferences(MODE_PRIVATE).getInt("screen_fps", 30);
                 service.putExtra(ScreenCaptureService.EXTRA_FRAME_RATE, fps);
                 try {
-                    if (android.os.Build.VERSION.SDK_INT >= 26) {
-                        startForegroundService(service);
-                    } else {
-                        startService(service);
-                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+                    else startService(service);
                     projectionStatus.setText("屏幕采集：正在启动前台采集服务");
                 } catch (Exception error) {
                     projectionStatus.setText("屏幕采集启动失败：" + error.getMessage());
@@ -457,13 +583,84 @@ public class MainActivity extends Activity {
         }
     }
 
-    private int dp(int value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    private void addHeading(LinearLayout parent, String title, String subtitle) {
+        TextView heading = new TextView(this);
+        heading.setText(title);
+        heading.setTextSize(19);
+        heading.setTypeface(null, 1);
+        heading.setTextColor(Color.rgb(35, 40, 50));
+        heading.setPadding(dp(2), dp(12), dp(2), dp(4));
+        parent.addView(heading, matchWrap());
+        TextView sub = new TextView(this);
+        sub.setText(subtitle);
+        sub.setTextSize(12);
+        sub.setTextColor(Color.rgb(125, 132, 145));
+        sub.setPadding(dp(2), 0, dp(2), dp(12));
+        parent.addView(sub, matchWrap());
     }
 
-    private LinearLayout.LayoutParams params() {
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(round(Color.WHITE, dp(14)));
+        card.setElevation(dp(1));
+        return card;
+    }
+
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        return drawable;
+    }
+
+    private Button makeButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setTextSize(14);
+        button.setAllCaps(false);
+        button.setTextColor(Color.rgb(55, 105, 210));
+        button.setBackground(round(Color.WHITE, dp(12)));
+        button.setElevation(dp(1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        lp.topMargin = dp(8);
+        button.setLayoutParams(lp);
+        return button;
+    }
+
+    private View makeSmallAction(String text, Runnable action) {
+        TextView button = new TextView(this);
+        button.setText(text);
+        button.setTextSize(14);
+        button.setTextColor(Color.rgb(55, 105, 210));
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(round(Color.WHITE, dp(12)));
+        button.setElevation(dp(1));
+        button.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(58), 1);
+        lp.setMargins(dp(3), dp(2), dp(3), dp(6));
+        button.setLayoutParams(lp);
+        return button;
+    }
+
+    private void addLabel(LinearLayout parent, String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextSize(14);
+        label.setTextColor(Color.rgb(75, 82, 94));
+        label.setPadding(0, dp(6), 0, dp(2));
+        parent.addView(label, matchWrap());
+    }
+
+    private LinearLayout.LayoutParams matchWrap() {
         return new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 }
