@@ -102,7 +102,7 @@ public final class LanDiscoveryService {
                 publishPeers();
             }
         } catch (Exception error) {
-            if (running) listener.onStatus("设备搜索接收异常，请检查网络" + error.getMessage());
+            if (running) listener.onStatus("设备搜索接收异常，请检查无线网络和网络权限。");
         }
     }
 
@@ -129,7 +129,7 @@ public final class LanDiscoveryService {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Exception error) {
-                if (running) listener.onStatus("设备搜索广播异常，请检查网络" + error.getMessage());
+                if (running) listener.onStatus("设备搜索广播异常，请检查无线网络和网络权限。");
                 try { Thread.sleep(3000L); }
                 catch (InterruptedException stopped) {
                     Thread.currentThread().interrupt();
@@ -148,7 +148,7 @@ public final class LanDiscoveryService {
                 workers.execute(() -> handleClient(client));
             }
         } catch (Exception error) {
-            if (running) listener.onStatus("远程控制服务启动失败，请检查端口占用" + error.getMessage());
+            if (running) listener.onStatus("远程控制服务启动失败，请检查网络权限或端口是否被占用。");
         }
     }
 
@@ -222,7 +222,7 @@ public final class LanDiscoveryService {
                         ? "远程操作执行成功"
                         : response != null ? "对方设备拒绝了控制操作：" + response : "对方设备没有响应";
             } catch (Exception error) {
-                result = "远程控制失败，请检查网络：" + error.getMessage();
+                result = "远程控制失败，请检查两台设备的网络连接。";
             }
             callback.accept(result);
         });
@@ -243,7 +243,7 @@ public final class LanDiscoveryService {
                 result = response != null && response.startsWith("WRC1|PONG|")
                         ? "连接成功：" + host : "连接失败，请检查网络：对方设备响应异常";
             } catch (Exception error) {
-                result = "连接失败，请检查网络：" + error.getMessage();
+                result = "连接失败，请确认对方设备已开启服务，并检查无线网络。";
             }
             callback.accept(result);
         });
