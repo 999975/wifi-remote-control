@@ -8,12 +8,14 @@ import android.os.Looper;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.graphics.Rect;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Executes explicit remote gestures only; this service does not inspect window content. */
+/** Executes remote gestures and exposes a bounded snapshot of the active accessibility tree. */
 public final class RemoteAccessibilityService extends AccessibilityService {
     private static volatile RemoteAccessibilityService instance;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -29,6 +31,80 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         super.onDestroy();
     }
     public static boolean isConnected() { return instance != null; }
+    /** Reads the active window tree on the main thread and returns a bounded plain-text snapshot. */
+    public static String dumpWindowTree() {
+        RemoteAccessibilityService service = instance;
+        if (service == null) return "无障碍服务尚未连接";
+        final StringBuilder result = new StringBuilder();
+        CountDownLatch done = new CountDownLatch(1);
+        service.mainHandler.post(() -> {
+            AccessibilityNodeInfo root = null;
+            try {
+                root = service.getRootInActiveWindow();
+                if (root == null) {
+                    result.append("当前没有可读取的活动窗口。请确认屏幕已解锁并且目标应用处于前台。");
+                } else {
+                    result.append("窗口控件树（最多 250 个节点）\\n");
+                    int[] count = {0};
+                    appendNode(root, result, 0, count);
+                }
+            } catch (Throwable error) {
+                result.append("读取控件树失败：").append(error.getClass().getSimpleName());
+            } finally {
+                if (root != null) {
+                    try { root.recycle(); } catch (Throwable ignored) { }
+                }
+                done.countDown();
+            }
+        });
+        try {
+            if (!done.await(2500L, TimeUnit.MILLISECONDS)) return "读取屏幕控件超时";
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return "读取屏幕控件被中断";
+        }
+        return result.toString();
+    }
+
+    private static void appendNode(AccessibilityNodeInfo node, StringBuilder out,
+                                   int depth, int[] count) {
+        if (node == null || count[0] >= 250 || depth > 24) return;
+        count[0]++;
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        for (int i = 0; i < depth; i++) out.append("  ");
+        out.append('#').append(count[0]).append(' ')
+                .append(clean(node.getClassName())).append("  ")
+                .append("text=").append(clean(node.getText())).append("  ")
+                .append("desc=").append(clean(node.getContentDescription())).append("  ")
+                .append("id=").append(clean(node.getViewIdResourceName())).append("  ")
+                .append("bounds=[").append(bounds.left).append(',').append(bounds.top)
+                .append(" - ").append(bounds.right).append(',').append(bounds.bottom).append("]")
+                .append(" clickable=").append(node.isClickable())
+                .append(" scrollable=").append(node.isScrollable())
+                .append(" enabled=").append(node.isEnabled()).append('\\n');
+        int children = Math.min(node.getChildCount(), 80);
+        for (int i = 0; i < children && count[0] < 250; i++) {
+            AccessibilityNodeInfo child = null;
+            try {
+                child = node.getChild(i);
+                if (child != null) appendNode(child, out, depth + 1, count);
+            } catch (Throwable ignored) {
+            } finally {
+                if (child != null) {
+                    try { child.recycle(); } catch (Throwable ignored) { }
+                }
+            }
+        }
+    }
+
+    private static String clean(CharSequence value) {
+        if (value == null) return "";
+        String text = value.toString().replace('\\n', ' ').replace('\\r', ' ')
+                .replace('|', ' ');
+        return text.length() > 180 ? text.substring(0, 180) : text;
+    }
+
 
     public static String tap(int x, int y) {
         return dispatch(x, y, x, y, 60L);
