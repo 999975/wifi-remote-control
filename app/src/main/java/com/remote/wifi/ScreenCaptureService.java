@@ -65,6 +65,12 @@ public class ScreenCaptureService extends Service {
         }
         if (!ACTION_START.equals(intent.getAction())) return START_NOT_STICKY;
 
+        // A repeated START must not create a second encoder or bind the same TCP port again.
+        if (running || projection != null) {
+            Log.i(TAG, "Ignoring duplicate screen-capture start request");
+            return START_NOT_STICKY;
+        }
+
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent resultData = getResultData(intent);
         if (resultData == null) {
@@ -76,10 +82,16 @@ public class ScreenCaptureService extends Service {
         try {
             MediaProjectionManager manager =
                     (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-            projection = manager.getMediaProjection(resultCode, resultData);
-            if (projection == null) throw new IllegalStateException("系统未返回屏幕采集授权");
-            projection.registerCallback(new MediaProjection.Callback() {
+            final MediaProjection startedProjection =
+                    manager.getMediaProjection(resultCode, resultData);
+            if (startedProjection == null) {
+                throw new IllegalStateException("系统未返回屏幕采集授权");
+            }
+            projection = startedProjection;
+            startedProjection.registerCallback(new MediaProjection.Callback() {
                 @Override public void onStop() {
+                    // Ignore a delayed callback from an older capture session.
+                    if (projection != startedProjection) return;
                     projection = null;
                     stopCapture();
                     stopSelf();
