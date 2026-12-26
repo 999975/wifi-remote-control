@@ -243,7 +243,9 @@ public class ScreenCaptureService extends Service {
     }
 
     private void startServer() throws IOException {
-        final ServerSocket listeningSocket = new ServerSocket(STREAM_PORT);
+        final ServerSocket listeningSocket = new ServerSocket();
+        listeningSocket.setReuseAddress(true);
+        listeningSocket.bind(new InetSocketAddress(STREAM_PORT));
         serverSocket = listeningSocket;
         Thread serverThread = new Thread(() -> {
             while (running && serverSocket == listeningSocket && !listeningSocket.isClosed()) {
