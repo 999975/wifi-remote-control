@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private LanDiscoveryService lanService;
     private IRemoteInputService remoteInputService;
     private Shizuku.UserServiceArgs userServiceArgs;
+    private boolean inputServiceBinding;
 
     private final Shizuku.OnRequestPermissionResultListener permissionListener =
         (requestCode, grantResult) -> runOnUiThread(() -> {
@@ -57,16 +58,18 @@ public class MainActivity extends Activity {
 
     private final ServiceConnection userServiceConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            inputServiceBinding = false;
             remoteInputService = IRemoteInputService.Stub.asInterface(service);
             if (lanService != null) lanService.setRemoteInputService(remoteInputService);
             try {
-                inputServiceStatus.setText(remoteInputService.ping());
+                if (inputServiceStatus != null) inputServiceStatus.setText(remoteInputService.ping());
             } catch (Exception error) {
                 inputServiceStatus.setText("Shizuku 输入服务连接异常，请检查授权和服务状态");
             }
         }
 
         @Override public void onServiceDisconnected(ComponentName name) {
+            inputServiceBinding = false;
             remoteInputService = null;
             if (lanService != null) lanService.setRemoteInputService(null);
             if (inputServiceStatus != null) inputServiceStatus.setText("Shizuku 输入服务已断开");
@@ -102,6 +105,17 @@ public class MainActivity extends Activity {
         lanService.setAllowUnpairedControl(getPreferences(MODE_PRIVATE)
                 .getBoolean("allow_unpaired_control", false));
         lanService.start();
+        // A fresh app launch must bind the Shizuku input service automatically;
+        // otherwise the LAN control server remains online but rejects every input.
+        if (Shizuku.pingBinder()) {
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                bindInputService();
+            } else {
+                inputServiceStatus.setText("Shizuku 已启动，请授予本应用权限后自动连接输入服务");
+            }
+        } else {
+            inputServiceStatus.setText("请先启动 Shizuku 服务，启动后返回本应用连接输入服务");
+        }
     }
 
     @Override
@@ -577,6 +591,11 @@ public class MainActivity extends Activity {
                 inputServiceStatus.setText("Shizuku 输入服务已连接");
                 return;
             }
+            if (inputServiceBinding) {
+                inputServiceStatus.setText("正在连接 Shizuku 输入服务…");
+                return;
+            }
+            inputServiceBinding = true;
             userServiceArgs = new Shizuku.UserServiceArgs(
                     new ComponentName(getPackageName(), RemoteInputUserService.class.getName()))
                     .daemon(false)
@@ -586,7 +605,8 @@ public class MainActivity extends Activity {
             inputServiceStatus.setText("正在连接 Shizuku 输入服务…");
             Shizuku.bindUserService(userServiceArgs, userServiceConnection);
         } catch (Throwable error) {
-            inputServiceStatus.setText("输入服务启动失败，请检查 Shizuku 授权和服务状态。");
+            inputServiceBinding = false;
+            inputServiceStatus.setText("输入服务启动失败：" + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
         }
     }
 
