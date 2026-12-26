@@ -13,6 +13,7 @@ import android.media.MediaFormat;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -65,6 +66,7 @@ public class ScreenCaptureService extends Service {
     // Keep encoder draining independent from network writes. A slow peer is disconnected
     // instead of allowing an unbounded backlog of stale screen frames to accumulate.
     private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(8);
+    private volatile boolean awaitingKeyFrame;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -260,7 +262,9 @@ public class ScreenCaptureService extends Service {
                             continue;
                         }
                         sendQueue.clear();
+                        awaitingKeyFrame = true;
                         clientOutput = stream;
+                        requestSyncFrame();
                     }
                     Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
                 } catch (IOException error) {
@@ -337,11 +341,28 @@ public class ScreenCaptureService extends Service {
             disconnectVideoClient(socket, "unpaired access disabled");
             return;
         }
+        boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+        if (awaitingKeyFrame && !keyFrame) return;
+        if (keyFrame) awaitingKeyFrame = false;
         if (!sendQueue.offer(new EncodedPacket(socket, packet, ptsUs, flags))) {
-            // A full queue means the viewer cannot keep up. Drop that connection so
-            // encoding remains real-time rather than sending increasingly stale frames.
-            Log.w(TAG, "Video send queue full; disconnecting slow viewer");
-            disconnectVideoClient(socket, "send queue full");
+            // Keep the TCP session alive. Discard stale queued frames and resume at
+            // the next key frame so the decoder can recover without reconnecting.
+            sendQueue.clear();
+            awaitingKeyFrame = true;
+            requestSyncFrame();
+            Log.w(TAG, "Video send queue full; dropped stale frames, waiting for key frame");
+        }
+    }
+
+    private void requestSyncFrame() {
+        MediaCodec current = encoder;
+        if (current == null || !running) return;
+        try {
+            Bundle parameters = new Bundle();
+            parameters.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+            current.setParameters(parameters);
+        } catch (Exception error) {
+            Log.w(TAG, "Unable to request H.264 key frame", error);
         }
     }
 
@@ -450,6 +471,7 @@ public class ScreenCaptureService extends Service {
         stopping = true;
         running = false;
         sendQueue.clear();
+        awaitingKeyFrame = false;
         Socket client;
         synchronized (clientLock) {
             client = clientSocket;
