@@ -694,7 +694,7 @@ public class MainActivity extends Activity {
                     .daemon(true)
                     .processNameSuffix("remote-input")
                     .tag("wifi-remote-input")
-                    .version(2);
+                    .version(3);
             inputServiceStatus.setText("正在连接 Shizuku 输入服务…");
             Shizuku.bindUserService(userServiceArgs, userServiceConnection);
         } catch (Throwable error) {
