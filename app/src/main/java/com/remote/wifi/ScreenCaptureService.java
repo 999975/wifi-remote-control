@@ -88,7 +88,10 @@ public class ScreenCaptureService extends Service {
     private int maxLongEdge = 1280;
     // Keep encoder draining independent from network writes. A slow peer is disconnected
     // instead of allowing an unbounded backlog of stale screen frames to accumulate.
-    private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(4);
+    // Keep the legacy Android sender queue shorter so slow hardware/network
+    // cannot build up several stale frames before the existing IDR recovery path.
+    private final ArrayBlockingQueue<EncodedPacket> sendQueue =
+            new ArrayBlockingQueue<>(Build.VERSION.SDK_INT <= 25 ? 2 : 4);
     private volatile boolean awaitingKeyFrame;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback wifiNetworkCallback;
