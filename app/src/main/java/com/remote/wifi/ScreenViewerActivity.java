@@ -420,8 +420,22 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                     if (keyFrame) needKeyFrame = false;
                     if (!needKeyFrame) {
-                        decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
-                        statsDecodedFrames++;
+                        boolean decoded = decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
+                        if (decoded) {
+                            statsDecodedFrames++;
+                        } else {
+                            // Decoder input pressure is local overload, not a network failure.
+                            // Drop dependent frames until a fresh IDR arrives; keep this UDP
+                            // session alive and use the existing key-frame request message.
+                            needKeyFrame = true;
+                            long now = android.os.SystemClock.elapsedRealtime();
+                            if (now - lastKeyFrameRequestMs >= 500L) {
+                                try {
+                                    udp.send(keyFrameRequestPacket);
+                                    lastKeyFrameRequestMs = now;
+                                } catch (IOException ignored) { }
+                            }
+                        }
                     }
                     long statsNow = android.os.SystemClock.elapsedRealtime();
                     if (statsNow - statsWindowStartMs >= 5000L) {
@@ -440,6 +454,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
     private void receiveTcpVideo(DataInputStream input, Socket connection,
             MediaCodec videoDecoder) throws IOException {
+        boolean needKeyFrame = false;
         while (running && !connection.isClosed()) {
             int length;
             try {
@@ -454,11 +469,18 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             }
             byte[] packet = new byte[length];
             input.readFully(packet);
-            decodeVideoPacket(videoDecoder, packet, ptsUs, flags);
+            boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+            if (needKeyFrame && !keyFrame) continue;
+            if (keyFrame) needKeyFrame = false;
+            if (!decodeVideoPacket(videoDecoder, packet, ptsUs, flags)) {
+                // TCP compatibility mode has no key-frame request command. Keep the
+                // existing TCP session and resume at the encoder's next periodic IDR.
+                needKeyFrame = true;
+            }
         }
     }
 
-    private void decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
+    private boolean decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
             long ptsUs, int flags) throws IOException {
         int inputIndex = -1;
         long inputDeadline = android.os.SystemClock.elapsedRealtime() + 1000L;
@@ -466,10 +488,12 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
             inputIndex = videoDecoder.dequeueInputBuffer(5_000);
         }
-        if (!running) return;
-        if (inputIndex < 0) throw new IOException("画面解码缓冲区繁忙");
+        if (!running) return false;
+        if (inputIndex < 0) return false;
         ByteBuffer inputBuffer = videoDecoder.getInputBuffer(inputIndex);
-        if (inputBuffer == null) return;
+        if (inputBuffer == null) {
+            throw new IOException("无法获取视频解码缓冲区");
+        }
         inputBuffer.clear();
         if (packet.length > inputBuffer.remaining()) {
             throw new IOException("画面数据超过解码缓冲区容量");
@@ -482,6 +506,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             videoDecoder.releaseOutputBuffer(outputIndex, true);
             outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
         }
+        return true;
     }
 
     /**
