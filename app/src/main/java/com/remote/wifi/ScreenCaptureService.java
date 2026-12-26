@@ -608,9 +608,11 @@ public class ScreenCaptureService extends Service {
         if (connectivityManager == null) return;
         wifiNetworkCallback = new ConnectivityManager.NetworkCallback() {
             @Override public void onLost(Network network) {
-                if (wifiIpAddress() == 0) {
-                    pauseNetworkTransport();
-                }
+                // This callback is registered for Wi-Fi networks only. Pause first,
+                // then retry when the new Wi-Fi network has finished obtaining an IP.
+                pauseNetworkTransport();
+                networkHandler.removeCallbacks(networkResumeRunnable);
+                networkHandler.postDelayed(networkResumeRunnable, 1200L);
             }
 
             @Override public void onAvailable(Network network) {
@@ -627,6 +629,7 @@ public class ScreenCaptureService extends Service {
             connectivityManager.registerNetworkCallback(request, wifiNetworkCallback);
             if (wifiIpAddress() == 0) {
                 pauseNetworkTransport();
+                networkHandler.postDelayed(networkResumeRunnable, 1200L);
             }
         } catch (Exception error) {
             Log.w(TAG, "Unable to monitor Wi-Fi connectivity", error);
