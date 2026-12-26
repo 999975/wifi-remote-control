@@ -319,9 +319,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         DatagramSocket udp = null;
         try {
             udp = new DatagramSocket();
-            // Increase the receive queue so brief decoder or scheduler delays are less
-            // likely to overflow the OS UDP buffer; the wire protocol is unchanged.
-            udp.setReceiveBufferSize(512 * 1024);
+            // Keep the UDP receive queue deliberately small: a large kernel queue can
+            // preserve old screen fragments after a brief decoder stall, making the
+            // displayed image lag behind real time. Lost frames recover through the
+            // existing key-frame request path; the UDP protocol and session stay intact.
+            udp.setReceiveBufferSize(64 * 1024);
             udp.setSoTimeout(700);
             udp.connect(InetAddress.getByName(host), UDP_PORT);
             byte[] hello = ByteBuffer.allocate(8)
