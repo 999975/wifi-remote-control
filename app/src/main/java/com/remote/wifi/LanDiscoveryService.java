@@ -217,6 +217,7 @@ public final class LanDiscoveryService {
             }
             int touchStartX = -1, touchStartY = -1, touchLastX = -1, touchLastY = -1;
             long touchStartedAt = 0L;
+            IRemoteInputService touchShizukuService = null;
             int commands = 0;
             do {
                 String[] parts = line.split("\\|");
@@ -240,14 +241,19 @@ public final class LanDiscoveryService {
                             && "TOUCH".equals(parts[1])) {
                         int x = parseInt(parts[3]), y = parseInt(parts[4]);
                         String action = parts[2];
-                        boolean useRawShizuku = Build.VERSION.SDK_INT < 26
-                                && shizukuTouchEnabled && remoteInputService != null;
-                        if (useRawShizuku) {
-                            if ("DOWN".equals(action)) result = remoteInputService.touchDown(x, y);
-                            else if ("MOVE".equals(action)) result = remoteInputService.touchMove(x, y);
-                            else if ("UP".equals(action)) result = remoteInputService.touchUp(x, y);
-                            else if ("CANCEL".equals(action)) result = remoteInputService.touchCancel(x, y);
+                        if ("DOWN".equals(action)) {
+                            touchShizukuService = Build.VERSION.SDK_INT < 26 && shizukuTouchEnabled
+                                    ? remoteInputService : null;
+                        }
+                        if (touchShizukuService != null) {
+                            if ("DOWN".equals(action)) result = touchShizukuService.touchDown(x, y);
+                            else if ("MOVE".equals(action)) result = touchShizukuService.touchMove(x, y);
+                            else if ("UP".equals(action)) result = touchShizukuService.touchUp(x, y);
+                            else if ("CANCEL".equals(action)) result = touchShizukuService.touchCancel(x, y);
                             else result = "实时触摸动作参数无效";
+                            if ("UP".equals(action) || "CANCEL".equals(action)) {
+                                touchShizukuService = null;
+                            }
                         } else if (Build.VERSION.SDK_INT < 26) {
                             // Android 7.0 fallback: collect the pointer path and dispatch one
                             // complete AccessibilityService gesture on UP, preserving legacy behavior.
