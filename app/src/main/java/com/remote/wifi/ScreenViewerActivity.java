@@ -713,6 +713,27 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // The viewer may keep its socket and decoder while the Activity is backgrounded.
+        // Ask for a fresh IDR frame so the resumed Surface does not wait for the next
+        // periodic key frame before showing the live screen.
+        requestFreshKeyFrame();
+    }
+
+    private void requestFreshKeyFrame() {
+        DatagramSocket udp = activeUdpSocket;
+        if (udp == null || udp.isClosed()) return;
+        try {
+            byte[] request = ByteBuffer.allocate(8)
+                    .putInt(UDP_MAGIC).putInt(UDP_NEED_KEY_FRAME).array();
+            udp.send(new DatagramPacket(request, request.length));
+        } catch (IOException error) {
+            android.util.Log.w("ScreenViewer", "Unable to request key frame on resume", error);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         stopViewer();
         controlWorker.shutdownNow();
