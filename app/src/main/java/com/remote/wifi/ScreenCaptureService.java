@@ -52,6 +52,7 @@ public class ScreenCaptureService extends Service {
     private static final int UDP_MAGIC = 0x57525531; // WRU1
     private static final int UDP_HELLO = 1;
     private static final int UDP_ACK = 2;
+    private static final int UDP_NEED_KEY_FRAME = 3;
     private static final int UDP_HEADER_BYTES = 24;
     private static final int UDP_DATAGRAM_BYTES = 1200;
 
@@ -62,6 +63,7 @@ public class ScreenCaptureService extends Service {
     private ServerSocket serverSocket;
     private DatagramSocket videoUdpSocket;
     private volatile InetSocketAddress udpClientAddress;
+    private volatile long lastUdpKeyFrameRequestMs;
     private int nextUdpFrameId;
     private volatile Socket clientSocket;
     private volatile DataOutputStream clientOutput;
@@ -307,7 +309,7 @@ public class ScreenCaptureService extends Service {
                             packet.getData(), packet.getOffset(), packet.getLength());
                     int magic = message.getInt();
                     int type = message.getInt();
-                    if (magic != UDP_MAGIC || type != UDP_HELLO) continue;
+                    if (magic != UDP_MAGIC) continue;
                     Socket current = clientSocket;
                     if (current == null || current.isClosed()
                             || !current.getInetAddress().equals(packet.getAddress())
@@ -315,13 +317,25 @@ public class ScreenCaptureService extends Service {
                             || !isUnpairedAccessEnabled()) continue;
                     InetSocketAddress endpoint = new InetSocketAddress(
                             packet.getAddress(), packet.getPort());
-                    udpClientAddress = endpoint;
-                    ByteBuffer ack = ByteBuffer.allocate(8);
-                    ack.putInt(UDP_MAGIC);
-                    ack.putInt(UDP_ACK);
-                    videoUdpSocket.send(new DatagramPacket(
-                            ack.array(), ack.array().length, endpoint));
-                    Log.i(TAG, "UDP video endpoint registered: " + endpoint);
+                    if (type == UDP_HELLO) {
+                        udpClientAddress = endpoint;
+                        ByteBuffer ack = ByteBuffer.allocate(8);
+                        ack.putInt(UDP_MAGIC);
+                        ack.putInt(UDP_ACK);
+                        videoUdpSocket.send(new DatagramPacket(
+                                ack.array(), ack.array().length, endpoint));
+                        Log.i(TAG, "UDP video endpoint registered: " + endpoint);
+                    } else if (type == UDP_NEED_KEY_FRAME
+                            && endpoint.equals(udpClientAddress)) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastUdpKeyFrameRequestMs >= 500L) {
+                            lastUdpKeyFrameRequestMs = now;
+                            sendQueue.clear();
+                            awaitingKeyFrame = true;
+                            requestSyncFrame();
+                            Log.i(TAG, "Viewer requested H.264 key frame after UDP loss");
+                        }
+                    }
                 } catch (IOException error) {
                     if (running) Log.w(TAG, "UDP registration receive failed", error);
                 } catch (Exception error) {
