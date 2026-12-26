@@ -135,21 +135,26 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         controlStatus.setPadding(4, 0, 4, 6);
         bottomPanel.addView(controlStatus, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 项目自带的三键导航栏：返回、主页、最近任务，不依赖系统导航栏显示。
         LinearLayout commandBar = new LinearLayout(this);
         commandBar.setOrientation(LinearLayout.HORIZONTAL);
-        addNavigationButton(commandBar, "返回", 4);
-        addNavigationButton(commandBar, "主页", 3);
-        addNavigationButton(commandBar, "最近任务", 187);
+        commandBar.setGravity(android.view.Gravity.CENTER);
+        commandBar.setBackgroundColor(0xCC20242B);
+        addNavigationButton(commandBar, "◁  返回", 4);
+        addNavigationButton(commandBar, "⌂  主页", 3);
+        addNavigationButton(commandBar, "□  最近任务", 187);
         bottomPanel.addView(commandBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
 
         LinearLayout systemBar = new LinearLayout(this);
         systemBar.setOrientation(LinearLayout.HORIZONTAL);
+        addNavigationButton(systemBar, "音量 −", -103);
+        addNavigationButton(systemBar, "音量 +", -104);
         addNavigationButton(systemBar, "通知栏", -100);
         addNavigationButton(systemBar, "快捷设置", -101);
         addNavigationButton(systemBar, "读取控件", 0);
         bottomPanel.addView(systemBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
         android.widget.FrameLayout.LayoutParams bottomParams =
                 new android.widget.FrameLayout.LayoutParams(
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
@@ -165,9 +170,17 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
+        button.setTextColor(android.graphics.Color.WHITE);
+        button.setTextSize(12);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setPadding(2, 0, 2, 0);
+        button.setBackgroundColor(0x00000000);
         button.setOnClickListener(v -> {
             if (keyCode == 0) {
                 requestAccessibilityTree();
+            } else if (keyCode == -103 || keyCode == -104) {
+                sendInputCommand("WRC1|VOLUME|" + (keyCode == -104 ? "UP" : "DOWN"));
             } else {
                 sendInputCommand("WRC1|KEY|" + keyCode);
             }
