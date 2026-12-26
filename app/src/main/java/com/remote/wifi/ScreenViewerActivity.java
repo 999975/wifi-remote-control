@@ -6,9 +6,16 @@ import android.media.MediaFormat;
 import android.os.Bundle;
 import android.view.Surface;
 import android.view.SurfaceHolder;
+import android.view.MotionEvent;
 import android.view.SurfaceView;
 import android.widget.TextView;
 import android.widget.LinearLayout;
+import android.widget.Button;
+import java.io.PrintWriter;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
@@ -24,6 +31,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
     private SurfaceView surfaceView;
     private TextView status;
+    private TextView controlStatus;
+    private final ExecutorService controlWorker = Executors.newSingleThreadExecutor();
+    private float touchDownX;
+    private float touchDownY;
+    private long touchDownAt;
     private volatile boolean running;
     private volatile Socket socket;
     private volatile MediaCodec decoder;
@@ -40,7 +52,29 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         layout.addView(status, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout commandBar = new LinearLayout(this);
+        commandBar.setOrientation(LinearLayout.HORIZONTAL);
+        Button remoteBack = new Button(this);
+        remoteBack.setText("对方返回");
+        remoteBack.setOnClickListener(v -> sendInputCommand("WRC1|KEY|4"));
+        commandBar.addView(remoteBack, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button remoteHome = new Button(this);
+        remoteHome.setText("对方主页");
+        remoteHome.setOnClickListener(v -> sendInputCommand("WRC1|KEY|3"));
+        commandBar.addView(remoteHome, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        layout.addView(commandBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        controlStatus = new TextView(this);
+        controlStatus.setText("触摸画面可控制对方设备");
+        controlStatus.setPadding(16, 4, 16, 8);
+        layout.addView(controlStatus, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         surfaceView = new SurfaceView(this);
+        surfaceView.setOnTouchListener((view, event) -> handleTouch(event));
         layout.addView(surfaceView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(layout);
