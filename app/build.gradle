@@ -3,6 +3,10 @@ plugins {
 }
 
 android {
+    buildFeatures {
+        aidl true
+    }
+
     namespace 'com.remote.wifi'
     compileSdk 34
 
