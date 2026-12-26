@@ -52,6 +52,7 @@ public class ScreenCaptureService extends Service {
     private ServerSocket serverSocket;
     private volatile Socket clientSocket;
     private volatile DataOutputStream clientOutput;
+    private final Object clientLock = new Object();
     private volatile byte[] csd0;
     private volatile byte[] csd1;
     private volatile boolean running;
@@ -217,12 +218,15 @@ public class ScreenCaptureService extends Service {
                     }
                     accepted.setTcpNoDelay(true);
                     accepted.setSendBufferSize(32 * 1024);
-                    Socket previous = clientSocket;
-                    clientOutput = null;
+                    Socket previous;
+                    synchronized (clientLock) {
+                        previous = clientSocket;
+                        clientOutput = null;
+                        clientSocket = accepted;
+                    }
                     if (previous != null) {
                         try { previous.close(); } catch (IOException ignored) { }
                     }
-                    clientSocket = accepted;
                     DataOutputStream stream = new DataOutputStream(
                             accepted.getOutputStream());
                     long configDeadline = System.currentTimeMillis() + 10000L;
@@ -249,9 +253,15 @@ public class ScreenCaptureService extends Service {
                     stream.writeInt(config1.length);
                     stream.write(config1);
                     stream.flush();
-                    // Start each viewer with a clean queue; its decoder will wait for the next key frame.
-                    sendQueue.clear();
-                    clientOutput = stream;
+                    // Publish the socket/output pair atomically only if this client is still current.
+                    synchronized (clientLock) {
+                        if (clientSocket != accepted || accepted.isClosed()) {
+                            accepted.close();
+                            continue;
+                        }
+                        sendQueue.clear();
+                        clientOutput = stream;
+                    }
                     Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
                 } catch (IOException error) {
                     if (running) Log.w(TAG, "Video accept failed", error);
@@ -316,8 +326,13 @@ public class ScreenCaptureService extends Service {
 
     // Called by the MediaCodec drain thread: never performs socket I/O here.
     private void sendPacket(byte[] packet, long ptsUs, int flags) {
-        Socket socket = clientSocket;
-        if (socket == null || socket.isClosed() || clientOutput == null) return;
+        Socket socket;
+        DataOutputStream output;
+        synchronized (clientLock) {
+            socket = clientSocket;
+            output = clientOutput;
+        }
+        if (socket == null || socket.isClosed() || output == null) return;
         if (!isUnpairedAccessEnabled()) {
             disconnectVideoClient(socket, "unpaired access disabled");
             return;
@@ -332,14 +347,18 @@ public class ScreenCaptureService extends Service {
 
     private void sendQueuedPackets() {
         while (running) {
+            Socket sendingSocket = null;
             try {
                 EncodedPacket packet = sendQueue.poll(250L, TimeUnit.MILLISECONDS);
                 if (packet == null) continue;
-                Socket socket = clientSocket;
-                DataOutputStream output = clientOutput;
-                if (socket == null || socket.isClosed() || output == null) continue;
+                DataOutputStream output;
+                synchronized (clientLock) {
+                    sendingSocket = clientSocket;
+                    output = clientOutput;
+                }
+                if (sendingSocket == null || sendingSocket.isClosed() || output == null) continue;
                 if (!isUnpairedAccessEnabled()) {
-                    disconnectVideoClient(socket, "unpaired access disabled");
+                    disconnectVideoClient(sendingSocket, "unpaired access disabled");
                     continue;
                 }
                 output.writeInt(packet.data.length);
@@ -351,9 +370,8 @@ public class ScreenCaptureService extends Service {
                 Thread.currentThread().interrupt();
                 break;
             } catch (IOException error) {
-                Socket failed = clientSocket;
                 Log.i(TAG, "Video client disconnected during send", error);
-                if (failed != null) disconnectVideoClient(failed, "socket write failed");
+                if (sendingSocket != null) disconnectVideoClient(sendingSocket, "socket write failed");
             } catch (Exception error) {
                 if (running) Log.w(TAG, "Video sender failed", error);
             }
@@ -363,13 +381,17 @@ public class ScreenCaptureService extends Service {
 
     private void disconnectVideoClient(Socket socket, String reason) {
         if (socket == null) return;
-        if (clientSocket == socket) {
-            clientSocket = null;
-            clientOutput = null;
+        boolean wasCurrent;
+        synchronized (clientLock) {
+            wasCurrent = clientSocket == socket;
+            if (wasCurrent) {
+                clientSocket = null;
+                clientOutput = null;
+                sendQueue.clear();
+            }
         }
-        sendQueue.clear();
         try { socket.close(); } catch (IOException ignored) { }
-        Log.i(TAG, "Video client closed: " + reason);
+        Log.i(TAG, "Video client closed: " + reason + (wasCurrent ? "" : " (stale session)"));
     }
 
     private static final class EncodedPacket {
@@ -424,9 +446,13 @@ public class ScreenCaptureService extends Service {
         stopping = true;
         running = false;
         sendQueue.clear();
-        Socket client = clientSocket;
-        clientSocket = null;
-        clientOutput = null;
+        Socket client;
+        synchronized (clientLock) {
+            client = clientSocket;
+            clientSocket = null;
+            clientOutput = null;
+            sendQueue.clear();
+        }
         if (client != null) {
             try { client.close(); } catch (IOException ignored) { }
         }
