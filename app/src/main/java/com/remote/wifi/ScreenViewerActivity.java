@@ -498,10 +498,19 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 String response = input.readLine();
                 if (response != null && "WRC1|RESULT|OK".equals(response)) {
                     message = "触控指令已执行";
+                } else if (response != null && response.startsWith("WRC1|RESULT|REJECTED|")) {
+                    String encoded = response.substring("WRC1|RESULT|REJECTED|".length());
+                    try {
+                        message = "被控设备执行失败：" + new String(
+                                android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP),
+                                java.nio.charset.StandardCharsets.UTF_8);
+                    } catch (Exception decodeError) {
+                        message = "被控设备执行失败，请查看被控设备 Shizuku 输入服务状态";
+                    }
                 } else if ("WRC1|ERROR|CONTROL_DISABLED".equals(response)) {
-                    message = "控制未开启：请在被控设备设置中开启“允许同 Wi-Fi 未配对控制”";
+                    message = "控制未开启：请在被控设备设置中开启“允许未配对设备直接控制”";
                 } else if ("WRC1|ERROR|INPUT_SERVICE_OFFLINE".equals(response)) {
-                    message = "控制不可用：请在被控设备启动 Shizuku 并授权本应用";
+                    message = "控制不可用：请在被控设备连接 Shizuku 输入服务";
                 } else if ("WRC1|ERROR|NOT_SAME_WIFI".equals(response)) {
                     message = "控制被拒绝：两台设备必须处于同一 Wi-Fi 网段";
                 } else {
