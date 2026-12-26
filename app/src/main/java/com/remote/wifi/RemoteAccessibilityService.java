@@ -120,7 +120,41 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         if (keyCode == KeyEvent.KEYCODE_BACK) action = GLOBAL_ACTION_BACK;
         else if (keyCode == KeyEvent.KEYCODE_HOME) action = GLOBAL_ACTION_HOME;
         else if (keyCode == KeyEvent.KEYCODE_APP_SWITCH) action = GLOBAL_ACTION_RECENTS;
-        else return null;
+        else if (keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            AtomicBoolean clicked = new AtomicBoolean(false);
+            CountDownLatch clickDone = new CountDownLatch(1);
+            service.mainHandler.post(() -> {
+                AccessibilityNodeInfo root = null;
+                AccessibilityNodeInfo focused = null;
+                try {
+                    root = service.getRootInActiveWindow();
+                    if (root != null) {
+                        focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                        if (focused == null) {
+                            focused = root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+                        }
+                        if (focused != null && focused.isEnabled() && focused.isClickable()) {
+                            clicked.set(focused.performAction(AccessibilityNodeInfo.ACTION_CLICK));
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (focused != null) try { focused.recycle(); } catch (Throwable ignored) { }
+                    if (root != null) try { root.recycle(); } catch (Throwable ignored) { }
+                    clickDone.countDown();
+                }
+            });
+            try {
+                if (!clickDone.await(1500L, TimeUnit.MILLISECONDS)) return "无障碍确认操作超时";
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                return "无障碍确认操作被中断";
+            }
+            return clicked.get() ? "执行成功" : "当前没有可点击的焦点控件";
+        } else {
+            return "该按键暂不支持无障碍操作";
+        }
         AtomicBoolean accepted = new AtomicBoolean(false);
         CountDownLatch done = new CountDownLatch(1);
         service.mainHandler.post(() -> {
