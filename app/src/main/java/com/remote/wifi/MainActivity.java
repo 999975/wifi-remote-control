@@ -225,12 +225,18 @@ public class MainActivity extends Activity {
         connectCard.setPadding(dp(14), dp(8), dp(8), dp(8));
         ipInput = new EditText(this);
         ipInput.setSingleLine(true);
+        ipInput.setFocusable(true);
+        ipInput.setFocusableInTouchMode(true);
+        ipInput.setCursorVisible(true);
         ipInput.setTextSize(17);
         ipInput.setTextColor(Color.rgb(38, 43, 52));
-        ipInput.setHint("例如：192.168.1.100");
+        ipInput.setHint("请输入设备 IP，例如：192.168.1.100");
+        // Use the standard text keyboard so dots and IPv4/IPv6 punctuation can be entered.
         ipInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        ipInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         ipInput.setBackgroundColor(Color.TRANSPARENT);
+        if (android.os.Build.VERSION.SDK_INT >= 21) ipInput.setShowSoftInputOnFocus(true);
         connectCard.addView(ipInput, new LinearLayout.LayoutParams(0, dp(52), 1));
         TextView connect = new TextView(this);
         connect.setText("→");
