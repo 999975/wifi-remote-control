@@ -92,8 +92,9 @@ public class ScreenCaptureService extends Service {
     // instead of allowing an unbounded backlog of stale screen frames to accumulate.
     // Keep the legacy Android sender queue shorter so slow hardware/network
     // cannot build up several stale frames before the existing IDR recovery path.
-    private final ArrayBlockingQueue<EncodedPacket> sendQueue =
-            new ArrayBlockingQueue<>(Build.VERSION.SDK_INT <= 25 ? 2 : 4);
+    // Keep at most one encoded frame waiting for the network sender. A deeper
+    // queue increases apparent latency when Wi-Fi throughput briefly falls behind.
+    private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(1);
     private volatile boolean awaitingKeyFrame;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback wifiNetworkCallback;
