@@ -137,6 +137,8 @@ public class MainActivity extends Activity {
         lanService = sharedLanService;
         lanService.setAllowUnpairedControl(getPreferences(MODE_PRIVATE)
                 .getBoolean("allow_unpaired_control", false));
+        lanService.setShizukuTouchEnabled(getPreferences(MODE_PRIVATE)
+                .getBoolean("shizuku_touch_enabled", false));
         lanService.start();
         // A fresh app launch must bind the Shizuku input service automatically;
         // otherwise the LAN control server remains online but rejects every input.
@@ -434,6 +436,31 @@ public class MainActivity extends Activity {
         accessibilityHint.setPadding(0, dp(7), 0, 0);
         accessibilityCard.addView(accessibilityHint, matchWrap());
         content.addView(accessibilityCard, matchWrap());
+
+        addHeading(content, "Android 7.0 连续触摸（实验）", "仅在被控设备 Android 7.0 且 Shizuku 已连接时生效");
+        LinearLayout shizukuTouchCard = card();
+        Switch shizukuTouch = new Switch(this);
+        shizukuTouch.setText("使用 Shizuku 底层连续触摸");
+        shizukuTouch.setTextSize(15);
+        shizukuTouch.setTextColor(Color.rgb(45, 51, 62));
+        shizukuTouch.setChecked(getPreferences(MODE_PRIVATE).getBoolean("shizuku_touch_enabled", false));
+        shizukuTouch.setOnCheckedChangeListener((button, checked) -> {
+            if (checked && remoteInputService == null) {
+                shizukuTouch.setChecked(false);
+                if (inputServiceStatus != null) inputServiceStatus.setText("请先启动 Shizuku 并授予本应用权限，等待输入服务连接后再开启。");
+                return;
+            }
+            getPreferences(MODE_PRIVATE).edit().putBoolean("shizuku_touch_enabled", checked).apply();
+            if (lanService != null) lanService.setShizukuTouchEnabled(checked);
+        });
+        shizukuTouchCard.addView(shizukuTouch, matchWrap());
+        TextView shizukuTouchHint = new TextView(this);
+        shizukuTouchHint.setText("开启后，被控设备 Android 7.0 将尝试通过 Shizuku 注入 DOWN、MOVE、UP 连续触摸事件。默认关闭；若设备拒绝注入或出现异常，可随时关闭，自动回到无障碍完整滑动。Android 8.0 及以上不受影响。");
+        shizukuTouchHint.setTextSize(12);
+        shizukuTouchHint.setTextColor(Color.rgb(125, 132, 145));
+        shizukuTouchHint.setPadding(0, dp(7), 0, 0);
+        shizukuTouchCard.addView(shizukuTouchHint, matchWrap());
+        content.addView(shizukuTouchCard, matchWrap());
 
         addHeading(content, "屏幕传输", "根据网络状况调整画质和流畅度");
         LinearLayout videoCard = card();
