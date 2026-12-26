@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
     private TextView devicesView;
     private EditText ipInput;
     private Spinner bitrateSpinner;
-    private static final int[] BITRATE_VALUES = {1000000, 2000000, 3000000, 4000000, 6000000};
+    private static final int[] BITRATE_VALUES = {1000000, 2000000, 3000000, 4000000, 6000000, 8000000, 12000000};
     private LanDiscoveryService lanService;
     private IRemoteInputService remoteInputService;
     private Shizuku.UserServiceArgs userServiceArgs;
@@ -158,7 +158,7 @@ public class MainActivity extends Activity {
         root.addView(bitrateTitle, params());
 
         bitrateSpinner = new Spinner(this);
-        String[] bitrateLabels = {"1 Mbps（省流量）", "2 Mbps（默认）", "3 Mbps", "4 Mbps（更清晰）", "6 Mbps（高画质）"};
+        String[] bitrateLabels = {"1 Mbps（省流量）", "2 Mbps（默认）", "3 Mbps", "4 Mbps（更清晰）", "6 Mbps（高画质）", "8 Mbps", "12 Mbps（最高）"};
         ArrayAdapter<String> bitrateAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item, bitrateLabels);
         bitrateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
