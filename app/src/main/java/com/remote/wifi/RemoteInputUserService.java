@@ -6,6 +6,8 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 
 public final class RemoteInputUserService extends IRemoteInputService.Stub {
+    private volatile int[] cachedScreenSize;
+    private volatile long cachedScreenSizeAt;
 
     public RemoteInputUserService() {
     }
@@ -66,9 +68,16 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
     }
 
     private int[] screenSize() {
-        int width = 1080;
-        int height = 1920;
-        try {
+        long now = android.os.SystemClock.elapsedRealtime();
+        int[] cached = cachedScreenSize;
+        if (cached != null && now - cachedScreenSizeAt < 5000L) return cached;
+        synchronized (this) {
+            cached = cachedScreenSize;
+            now = android.os.SystemClock.elapsedRealtime();
+            if (cached != null && now - cachedScreenSizeAt < 5000L) return cached;
+            int width = 1080;
+            int height = 1920;
+            try {
             Process process = new ProcessBuilder("/system/bin/wm", "size").redirectErrorStream(true).start();
             StringBuilder text = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(
@@ -84,8 +93,11 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
                 width = Integer.parseInt(matcher.group(1));
                 height = Integer.parseInt(matcher.group(2));
             }
-        } catch (Exception ignored) { }
-        return new int[] { Math.max(1, width), Math.max(1, height) };
+            } catch (Exception ignored) { }
+            cachedScreenSize = new int[] { Math.max(1, width), Math.max(1, height) };
+            cachedScreenSizeAt = android.os.SystemClock.elapsedRealtime();
+            return cachedScreenSize;
+        }
     }
 
     private boolean validCoordinate(int value) {
