@@ -30,6 +30,8 @@ public class MainActivity extends Activity {
     private TextView devicesView;
     private EditText ipInput;
     private Spinner bitrateSpinner;
+    private Spinner fpsSpinner;
+    private static final int[] FPS_VALUES = {15, 24, 30, 60};
     private static final int[] BITRATE_VALUES = {1000000, 2000000, 3000000, 4000000, 6000000, 8000000, 12000000};
     private LanDiscoveryService lanService;
     private IRemoteInputService remoteInputService;
@@ -178,6 +180,34 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
         root.addView(bitrateSpinner, params());
+
+        TextView fpsTitle = new TextView(this);
+        fpsTitle.setText("屏幕传输帧率");
+        fpsTitle.setTextSize(15);
+        fpsTitle.setPadding(0, dp(10), 0, dp(2));
+        root.addView(fpsTitle, params());
+
+        fpsSpinner = new Spinner(this);
+        String[] fpsLabels = {"15 FPS（省流量）", "24 FPS（流畅）", "30 FPS（默认）", "60 FPS（高帧率）"};
+        ArrayAdapter<String> fpsAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, fpsLabels);
+        fpsAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        fpsSpinner.setAdapter(fpsAdapter);
+        int savedFps = getPreferences(MODE_PRIVATE).getInt("screen_fps", 30);
+        int selectedFps = 2;
+        for (int i = 0; i < FPS_VALUES.length; i++) {
+            if (FPS_VALUES[i] == savedFps) selectedFps = i;
+        }
+        fpsSpinner.setSelection(selectedFps);
+        fpsSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent,
+                    android.view.View view, int position, long id) {
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt("screen_fps", FPS_VALUES[position]).apply();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        root.addView(fpsSpinner, params());
 
         Button projection = new Button(this);
         projection.setText("授权屏幕采集");
@@ -409,6 +439,8 @@ public class MainActivity extends Activity {
                 int bitrate = getPreferences(MODE_PRIVATE)
                         .getInt("screen_bitrate_bps", 2000000);
                 service.putExtra(ScreenCaptureService.EXTRA_BIT_RATE_BPS, bitrate);
+                int fps = getPreferences(MODE_PRIVATE).getInt("screen_fps", 30);
+                service.putExtra(ScreenCaptureService.EXTRA_FRAME_RATE, fps);
                 try {
                     if (android.os.Build.VERSION.SDK_INT >= 26) {
                         startForegroundService(service);
