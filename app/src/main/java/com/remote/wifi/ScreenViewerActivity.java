@@ -91,9 +91,16 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         super.onCreate(state);
         enterImmersiveMode();
 
-        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
-        viewerRoot = root;
+        // Use a stable vertical split: video owns only the area above the control bar.
+        // This prevents the opaque bottom bar from covering the last part of the video.
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(android.graphics.Color.BLACK);
+        android.widget.FrameLayout videoArea = new android.widget.FrameLayout(this);
+        viewerRoot = videoArea;
+        videoArea.setBackgroundColor(android.graphics.Color.BLACK);
+        root.addView(videoArea, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
         surfaceView = new SurfaceView(this);
         surfaceView.setOnTouchListener((view, event) -> handleTouch(event));
@@ -102,8 +109,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                         android.view.Gravity.CENTER);
-        root.addView(surfaceView, videoParams);
-        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> fitSurfaceToVideo());
+        videoArea.addView(surfaceView, videoParams);
+        videoArea.getViewTreeObserver().addOnGlobalLayoutListener(() -> fitSurfaceToVideo());
 
         LinearLayout topPanel = new LinearLayout(this);
         topPanel.setOrientation(LinearLayout.VERTICAL);
@@ -122,7 +129,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                         android.view.Gravity.TOP);
         // 隐藏顶部连接状态信息，让远程画面完整显示。
         topPanel.setVisibility(android.view.View.GONE);
-        root.addView(topPanel, topParams);
+        videoArea.addView(topPanel, topParams);
 
         LinearLayout bottomPanel = new LinearLayout(this);
         bottomPanel.setOrientation(LinearLayout.VERTICAL);
@@ -152,13 +159,10 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         addNavigationButton(systemBar, "快捷设置", -101);
         bottomPanel.addView(systemBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.round(44 * getResources().getDisplayMetrics().density)));
-        android.widget.FrameLayout.LayoutParams bottomParams =
-                new android.widget.FrameLayout.LayoutParams(
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                        android.view.Gravity.BOTTOM);
-        root.addView(bottomPanel, bottomParams);
-        // 保持视频 SurfaceView 尺寸稳定；不透明黑色按键栏覆盖底部区域，避免重建解码 Surface。
+        // The bottom controls are outside the video container, never overlaying video.
+        root.addView(bottomPanel, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
         surfaceView.getHolder().addCallback(this);
