@@ -106,6 +106,142 @@ public final class RemoteAccessibilityService extends AccessibilityService {
     }
 
 
+    private static GestureDescription.StrokeDescription activeTouchStroke;
+    private static float activeTouchX;
+    private static float activeTouchY;
+
+    public static synchronized String touchDown(int x, int y) {
+        if (android.os.Build.VERSION.SDK_INT < 26) return "实时触摸需要 Android 8.0 或更高版本";
+        RemoteAccessibilityService service = instance;
+        if (service == null) return null;
+        if (!validTouchPoint(x, y)) return "触控坐标超出允许范围";
+        float[] point = toDisplayPoint(service, x, y);
+        if (point == null) return "无法读取屏幕尺寸";
+        Path path = new Path();
+        path.moveTo(point[0], point[1]);
+        path.lineTo(point[0] + 0.1f, point[1]);
+        GestureDescription.StrokeDescription stroke =
+                new GestureDescription.StrokeDescription(path, 0L, 8L, true);
+        String result = dispatchTouchStroke(service, stroke);
+        if ("执行成功".equals(result)) {
+            activeTouchStroke = stroke;
+            activeTouchX = point[0] + 0.1f;
+            activeTouchY = point[1];
+        } else {
+            activeTouchStroke = null;
+        }
+        return result;
+    }
+
+    public static synchronized String touchMove(int x, int y) {
+        if (android.os.Build.VERSION.SDK_INT < 26) return "实时触摸需要 Android 8.0 或更高版本";
+        RemoteAccessibilityService service = instance;
+        if (service == null) return null;
+        if (activeTouchStroke == null) return "当前没有开始的远程触摸";
+        if (!validTouchPoint(x, y)) return "触控坐标超出允许范围";
+        float[] point = toDisplayPoint(service, x, y);
+        if (point == null) return "无法读取屏幕尺寸";
+        Path path = new Path();
+        path.moveTo(activeTouchX, activeTouchY);
+        path.lineTo(point[0], point[1]);
+        GestureDescription.StrokeDescription next;
+        try {
+            next = activeTouchStroke.continueStroke(path, 0L, 32L, true);
+        } catch (IllegalStateException error) {
+            activeTouchStroke = null;
+            return "连续触摸状态已失效，请重新按下";
+        }
+        String result = dispatchTouchStroke(service, next);
+        if ("执行成功".equals(result)) {
+            activeTouchStroke = next;
+            activeTouchX = point[0];
+            activeTouchY = point[1];
+        }
+        return result;
+    }
+
+    public static synchronized String touchUp(int x, int y) {
+        return finishTouch(x, y);
+    }
+
+    public static synchronized String touchCancel(int x, int y) {
+        return finishTouch(x, y);
+    }
+
+    private static String finishTouch(int x, int y) {
+        RemoteAccessibilityService service = instance;
+        if (service == null) {
+            activeTouchStroke = null;
+            return null;
+        }
+        if (activeTouchStroke == null) return "当前没有开始的远程触摸";
+        float[] point = validTouchPoint(x, y) ? toDisplayPoint(service, x, y) : null;
+        if (point == null) {
+            point = new float[] { activeTouchX, activeTouchY };
+        }
+        Path path = new Path();
+        path.moveTo(activeTouchX, activeTouchY);
+        path.lineTo(point[0], point[1]);
+        GestureDescription.StrokeDescription finalStroke;
+        try {
+            finalStroke = activeTouchStroke.continueStroke(path, 0L, 16L, false);
+        } catch (IllegalStateException error) {
+            activeTouchStroke = null;
+            return "连续触摸状态已失效";
+        }
+        String result = dispatchTouchStroke(service, finalStroke);
+        activeTouchStroke = null;
+        return result;
+    }
+
+    private static boolean validTouchPoint(int x, int y) {
+        return x >= 0 && x <= 10000 && y >= 0 && y <= 10000;
+    }
+
+    private static float[] toDisplayPoint(RemoteAccessibilityService service, int x, int y) {
+        try {
+            WindowManager wm = (WindowManager) service.getSystemService(WINDOW_SERVICE);
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+            wm.getDefaultDisplay().getRealMetrics(metrics);
+            return new float[] {
+                    x * Math.max(1, metrics.widthPixels - 1) / 10000.0f,
+                    y * Math.max(1, metrics.heightPixels - 1) / 10000.0f
+            };
+        } catch (Throwable error) {
+            return null;
+        }
+    }
+
+    private static String dispatchTouchStroke(RemoteAccessibilityService service,
+            GestureDescription.StrokeDescription stroke) {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicBoolean accepted = new AtomicBoolean(false);
+        AtomicBoolean completed = new AtomicBoolean(false);
+        service.mainHandler.post(() -> {
+            try {
+                accepted.set(service.dispatchGesture(stroke, new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription gesture) {
+                        completed.set(true);
+                        done.countDown();
+                    }
+                    @Override public void onCancelled(GestureDescription gesture) {
+                        done.countDown();
+                    }
+                }, service.mainHandler));
+                if (!accepted.get()) done.countDown();
+            } catch (Throwable error) {
+                done.countDown();
+            }
+        });
+        try {
+            if (!done.await(1200L, TimeUnit.MILLISECONDS)) return "连续触摸执行超时";
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return "连续触摸被中断";
+        }
+        return accepted.get() && completed.get() ? "执行成功" : "无障碍连续触摸执行失败";
+    }
+
     public static String tap(int x, int y) {
         return dispatch(x, y, x, y, 60L);
     }
