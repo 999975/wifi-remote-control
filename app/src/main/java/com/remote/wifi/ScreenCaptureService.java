@@ -48,7 +48,8 @@ public class ScreenCaptureService extends Service {
     private ServerSocket serverSocket;
     private volatile Socket clientSocket;
     private volatile DataOutputStream clientOutput;
-    private volatile byte[] codecConfig;
+    private volatile byte[] csd0;
+    private volatile byte[] csd1;
     private volatile boolean running;
     private volatile boolean stopping;
     private int videoWidth;
@@ -186,13 +187,31 @@ public class ScreenCaptureService extends Service {
                     clientSocket = accepted;
                     DataOutputStream stream = new DataOutputStream(
                             new BufferedOutputStream(accepted.getOutputStream(), 64 * 1024));
+                    long configDeadline = System.currentTimeMillis() + 10000L;
+                    while (running && (csd0 == null || csd1 == null)
+                            && System.currentTimeMillis() < configDeadline) {
+                        try { Thread.sleep(50L); }
+                        catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                    byte[] config0 = csd0;
+                    byte[] config1 = csd1;
+                    if (!running || config0 == null || config1 == null) {
+                        accepted.close();
+                        if (running) Log.w(TAG, "H.264 codec config not ready");
+                        continue;
+                    }
                     stream.writeInt(STREAM_MAGIC);
                     stream.writeInt(videoWidth);
                     stream.writeInt(videoHeight);
+                    stream.writeInt(config0.length);
+                    stream.write(config0);
+                    stream.writeInt(config1.length);
+                    stream.write(config1);
                     stream.flush();
                     clientOutput = stream;
-                    byte[] config = codecConfig;
-                    if (config != null) sendPacket(config, 0L, MediaCodec.BUFFER_FLAG_CODEC_CONFIG);
                     Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
                 } catch (IOException error) {
                     if (running) Log.w(TAG, "Video accept failed", error);
@@ -209,7 +228,12 @@ public class ScreenCaptureService extends Service {
                 int index = encoder.dequeueOutputBuffer(info, 10_000);
                 if (index == MediaCodec.INFO_TRY_AGAIN_LATER) continue;
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    Log.i(TAG, "Encoder output format: " + encoder.getOutputFormat());
+                    MediaFormat outputFormat = encoder.getOutputFormat();
+                    csd0 = copyBuffer(outputFormat, "csd-0");
+                    csd1 = copyBuffer(outputFormat, "csd-1");
+                    Log.i(TAG, "Encoder output format ready: " + videoWidth + "x" + videoHeight
+                            + ", csd0=" + (csd0 == null ? 0 : csd0.length)
+                            + ", csd1=" + (csd1 == null ? 0 : csd1.length));
                     continue;
                 }
                 if (index < 0) continue;
@@ -220,10 +244,9 @@ public class ScreenCaptureService extends Service {
                     buffer.position(info.offset);
                     buffer.limit(info.offset + info.size);
                     buffer.get(packet);
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                        codecConfig = packet.clone();
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        sendPacket(packet, info.presentationTimeUs, info.flags);
                     }
-                    sendPacket(packet, info.presentationTimeUs, info.flags);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
                         encodedFrames++;
                         if (encodedFrames == 1 || encodedFrames % 300 == 0) {
@@ -235,6 +258,19 @@ public class ScreenCaptureService extends Service {
             } catch (Exception error) {
                 if (running) Log.w(TAG, "Encoder drain failed", error);
             }
+        }
+    }
+
+    private byte[] copyBuffer(MediaFormat format, String key) {
+        try {
+            ByteBuffer source = format.getByteBuffer(key);
+            if (source == null) return null;
+            ByteBuffer copy = source.duplicate();
+            byte[] bytes = new byte[copy.remaining()];
+            copy.get(bytes);
+            return bytes;
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
