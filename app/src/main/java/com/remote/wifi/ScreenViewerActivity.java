@@ -34,6 +34,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private static final int UDP_MAGIC = 0x57525531;
     private static final int UDP_HELLO = 1;
     private static final int UDP_ACK = 2;
+    private static final int UDP_NEED_KEY_FRAME = 3;
     private static final int UDP_HEADER_BYTES = 24;
     private static final int UDP_DATAGRAM_BYTES = 1200;
     private static final int UDP_PORT = ScreenCaptureService.VIDEO_UDP_PORT;
@@ -223,6 +224,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         int totalBytes = 0;
         long ptsUs = 0L;
         int flags = 0;
+        long lastKeyFrameRequestMs = 0L;
         while (running && !udp.isClosed()) {
             DatagramPacket datagram = new DatagramPacket(buffer, buffer.length);
             try {
@@ -247,12 +249,26 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                         && frameId - highestSeenFrameId <= 0) continue;
                 // Any missing or incomplete access unit can invalidate dependent H.264
                 // frames. Resume decoding only at the next complete key frame.
+                boolean requestKeyFrame = false;
                 if (highestSeenFrameId != Integer.MIN_VALUE
                         && frameId != highestSeenFrameId + 1) {
                     needKeyFrame = true;
+                    requestKeyFrame = true;
                 }
                 if (fragments != null && receivedFragments < expectedFragments) {
                     needKeyFrame = true;
+                    requestKeyFrame = true;
+                }
+                if (requestKeyFrame) {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - lastKeyFrameRequestMs >= 500L) {
+                        byte[] request = ByteBuffer.allocate(8)
+                                .putInt(UDP_MAGIC).putInt(UDP_NEED_KEY_FRAME).array();
+                        try {
+                            udp.send(new DatagramPacket(request, request.length));
+                            lastKeyFrameRequestMs = now;
+                        } catch (IOException ignored) { }
+                    }
                 }
                 highestSeenFrameId = frameId;
                 activeFrameId = frameId;
@@ -273,6 +289,16 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             if (totalBytes > 4 * 1024 * 1024) {
                 fragments = null;
                 activeFrameId = Integer.MIN_VALUE;
+                needKeyFrame = true;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastKeyFrameRequestMs >= 500L) {
+                    byte[] request = ByteBuffer.allocate(8)
+                            .putInt(UDP_MAGIC).putInt(UDP_NEED_KEY_FRAME).array();
+                    try {
+                        udp.send(new DatagramPacket(request, request.length));
+                        lastKeyFrameRequestMs = now;
+                    } catch (IOException ignored) { }
+                }
                 continue;
             }
             if (receivedFragments == expectedFragments) {
