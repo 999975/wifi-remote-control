@@ -75,7 +75,7 @@ public class ScreenCaptureService extends Service {
 
         bitRateBps = intent.getIntExtra(EXTRA_BIT_RATE_BPS, 2_000_000);
         // Keep the encoder setting within a practical range even if an unexpected intent is sent.
-        bitRateBps = Math.max(500_000, Math.min(8_000_000, bitRateBps));
+        bitRateBps = Math.max(500_000, Math.min(12_000_000, bitRateBps));
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent resultData = getResultData(intent);
         if (resultData == null) {
