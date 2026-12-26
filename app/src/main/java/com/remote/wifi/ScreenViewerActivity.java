@@ -225,6 +225,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         long ptsUs = 0L;
         int flags = 0;
         long lastKeyFrameRequestMs = 0L;
+        long statsWindowStartMs = android.os.SystemClock.elapsedRealtime();
+        long statsDecodedFrames = 0L;
+        long statsLossEvents = 0L;
         while (running && !udp.isClosed()) {
             DatagramPacket datagram = new DatagramPacket(buffer, buffer.length);
             try {
@@ -260,6 +263,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     requestKeyFrame = true;
                 }
                 if (requestKeyFrame) {
+                    statsLossEvents++;
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (now - lastKeyFrameRequestMs >= 500L) {
                         byte[] request = ByteBuffer.allocate(8)
@@ -318,7 +322,20 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 if (offset == totalBytes) {
                     boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                     if (keyFrame) needKeyFrame = false;
-                    if (!needKeyFrame) decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
+                    if (!needKeyFrame) {
+                        decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
+                        statsDecodedFrames++;
+                    }
+                    long statsNow = android.os.SystemClock.elapsedRealtime();
+                    if (statsNow - statsWindowStartMs >= 5000L) {
+                        final long fps = statsDecodedFrames * 1000L
+                                / Math.max(1L, statsNow - statsWindowStartMs);
+                        final long losses = statsLossEvents;
+                        runOnUiThread(() -> status.setText("已连接 " + host
+                                + " · UDP低延迟 · " + fps + " FPS · 丢帧事件 " + losses));
+                        statsDecodedFrames = 0L;
+                        statsWindowStartMs = statsNow;
+                    }
                 }
             }
         }
