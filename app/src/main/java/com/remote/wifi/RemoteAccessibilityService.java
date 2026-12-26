@@ -216,35 +216,34 @@ public final class RemoteAccessibilityService extends AccessibilityService {
 
     private static String dispatchTouchStroke(RemoteAccessibilityService service,
             GestureDescription.StrokeDescription stroke) {
-        CountDownLatch done = new CountDownLatch(1);
+        // Do not wait for the gesture to finish before acknowledging a streamed
+        // touch event. Waiting for onCompleted() serializes every MOVE behind the
+        // physical gesture duration and can make the remote pointer seconds late.
+        // The next continued stroke is submitted as soon as Android accepts this one.
+        CountDownLatch dispatched = new CountDownLatch(1);
         AtomicBoolean accepted = new AtomicBoolean(false);
-        AtomicBoolean completed = new AtomicBoolean(false);
         service.mainHandler.post(() -> {
             try {
                 GestureDescription gesture = new GestureDescription.Builder()
                         .addStroke(stroke)
                         .build();
                 accepted.set(service.dispatchGesture(gesture, new GestureResultCallback() {
-                    @Override public void onCompleted(GestureDescription completedGesture) {
-                        completed.set(true);
-                        done.countDown();
-                    }
-                    @Override public void onCancelled(GestureDescription cancelledGesture) {
-                        done.countDown();
-                    }
+                    @Override public void onCompleted(GestureDescription completedGesture) { }
+                    @Override public void onCancelled(GestureDescription cancelledGesture) { }
                 }, service.mainHandler));
-                if (!accepted.get()) done.countDown();
             } catch (Throwable error) {
-                done.countDown();
+                accepted.set(false);
+            } finally {
+                dispatched.countDown();
             }
         });
         try {
-            if (!done.await(1200L, TimeUnit.MILLISECONDS)) return "连续触摸执行超时";
+            if (!dispatched.await(300L, TimeUnit.MILLISECONDS)) return "无障碍触摸派发超时";
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            return "连续触摸被中断";
+            return "无障碍触摸派发被中断";
         }
-        return accepted.get() && completed.get() ? "执行成功" : "无障碍连续触摸执行失败";
+        return accepted.get() ? "执行成功" : "无障碍连续触摸执行失败";
     }
 
     public static String tap(int x, int y) {
