@@ -158,16 +158,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                         android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                         android.view.Gravity.BOTTOM);
         root.addView(bottomPanel, bottomParams);
-        // 关键：视频 SurfaceView 的底边始终停在按键栏上方，不再被按键栏覆盖。
-        bottomPanel.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            android.widget.FrameLayout.LayoutParams videoLayout =
-                    (android.widget.FrameLayout.LayoutParams) surfaceView.getLayoutParams();
-            int barHeight = bottomPanel.getHeight();
-            if (videoLayout.bottomMargin != barHeight) {
-                videoLayout.bottomMargin = barHeight;
-                surfaceView.setLayoutParams(videoLayout);
-            }
-        });
+        // 保持视频 SurfaceView 尺寸稳定；不透明黑色按键栏覆盖底部区域，避免重建解码 Surface。
 
         setContentView(root);
         surfaceView.getHolder().addCallback(this);
@@ -636,7 +627,6 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             params.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT;
             params.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT;
             params.gravity = android.view.Gravity.CENTER;
-            // 不清除 bottomMargin：该值用于避开底部控制按键栏。
             surfaceView.setLayoutParams(params);
         }
         lastFitRootWidth = rootWidth;
