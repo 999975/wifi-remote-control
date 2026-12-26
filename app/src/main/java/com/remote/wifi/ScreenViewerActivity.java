@@ -738,7 +738,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     try {
                         if (controlSocket == null || controlSocket.isClosed()
                                 || controlSocket.isInputShutdown() || controlSocket.isOutputShutdown()
-                                || controlCommandCount >= 90) {
+                                || controlCommandCount >= 900) {
                             closeControlConnection();
                             Socket connection = new Socket();
                             connection.setTcpNoDelay(true);
