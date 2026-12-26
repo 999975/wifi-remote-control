@@ -69,7 +69,7 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
         int width = 1080;
         int height = 1920;
         try {
-            Process process = new ProcessBuilder("wm", "size").redirectErrorStream(true).start();
+            Process process = new ProcessBuilder("/system/bin/wm", "size").redirectErrorStream(true).start();
             StringBuilder text = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(process.getInputStream()))) {
@@ -95,7 +95,7 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
     private String execute(String... args) {
         try {
             String[] command = new String[args.length + 1];
-            command[0] = "input";
+            command[0] = "/system/bin/input";
             System.arraycopy(args, 0, command, 1, args.length);
             Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
             StringBuilder output = new StringBuilder();
@@ -108,12 +108,13 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
             }
             int exit = process.waitFor();
             return exit == 0 ? "执行成功" :
-                    "操作执行失败：" + (output.length() == 0 ? "exit " + exit : output.toString());
+                    "操作执行失败（UID " + android.os.Process.myUid() + "，退出码 " + exit + "）：" +
+                    (output.length() == 0 ? "系统未提供错误信息" : output.toString());
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             return "操作已中断";
         } catch (Exception error) {
-            return "操作执行失败：" + error.getMessage();
+            return "操作执行失败（UID " + android.os.Process.myUid() + "）：" + error.getMessage();
         }
     }
 }
