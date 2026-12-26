@@ -49,6 +49,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private volatile int videoWidth;
     private volatile int videoHeight;
     private volatile boolean running;
+    private volatile int sessionGeneration;
     private volatile Socket socket;
     private volatile MediaCodec decoder;
     private Thread receiveThread;
@@ -71,14 +72,44 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         enterImmersiveMode();
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
+
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(android.graphics.Color.BLACK);
+
+        surfaceView = new SurfaceView(this);
+        surfaceView.setOnTouchListener((view, event) -> handleTouch(event));
+        root.addView(surfaceView, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout topPanel = new LinearLayout(this);
+        topPanel.setOrientation(LinearLayout.VERTICAL);
+        topPanel.setPadding(14, 8, 14, 8);
+        topPanel.setBackgroundColor(0x99000000);
         status = new TextView(this);
         status.setText("正在等待屏幕画面…");
-        status.setPadding(16, 16, 16, 16);
-        layout.addView(status, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+        status.setTextColor(android.graphics.Color.WHITE);
+        status.setTextSize(13);
+        topPanel.addView(status, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        android.widget.FrameLayout.LayoutParams topParams =
+                new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.TOP);
+        root.addView(topPanel, topParams);
+
+        LinearLayout bottomPanel = new LinearLayout(this);
+        bottomPanel.setOrientation(LinearLayout.VERTICAL);
+        bottomPanel.setPadding(12, 8, 12, 8);
+        bottomPanel.setBackgroundColor(0x99000000);
+        controlStatus = new TextView(this);
+        controlStatus.setText("触摸远程画面即可控制对方设备");
+        controlStatus.setTextColor(android.graphics.Color.WHITE);
+        controlStatus.setTextSize(12);
+        controlStatus.setPadding(4, 0, 4, 6);
+        bottomPanel.addView(controlStatus, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout commandBar = new LinearLayout(this);
         commandBar.setOrientation(LinearLayout.HORIZONTAL);
         Button remoteBack = new Button(this);
@@ -91,20 +122,16 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         remoteHome.setOnClickListener(v -> sendInputCommand("WRC1|KEY|3"));
         commandBar.addView(remoteHome, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        layout.addView(commandBar, new LinearLayout.LayoutParams(
+        bottomPanel.addView(commandBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        android.widget.FrameLayout.LayoutParams bottomParams =
+                new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.BOTTOM);
+        root.addView(bottomPanel, bottomParams);
 
-        controlStatus = new TextView(this);
-        controlStatus.setText("触摸屏幕即可控制对方设备");
-        controlStatus.setPadding(16, 4, 16, 8);
-        layout.addView(controlStatus, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        surfaceView = new SurfaceView(this);
-        surfaceView.setOnTouchListener((view, event) -> handleTouch(event));
-        layout.addView(surfaceView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(layout);
+        setContentView(root);
         surfaceView.getHolder().addCallback(this);
     }
 
@@ -115,13 +142,15 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             status.setText("没有提供被控设备 IP");
             return;
         }
+        final int generation = ++sessionGeneration;
         running = true;
-        receiveThread = new Thread(() -> receiveVideo(host, holder.getSurface()),
-                "wrc-video-receiver");
+        receiveThread = new Thread(() -> receiveVideo(host, holder.getSurface(), generation),
+                "wrc-video-receiver-" + generation);
         receiveThread.start();
     }
 
-    private void receiveVideo(String host, Surface surface) {
+    private void receiveVideo(String host, Surface surface, int generation) {
+        MediaCodec sessionDecoder = null;
         try (Socket connection = new Socket()) {
             socket = connection;
             connection.setTcpNoDelay(true);
@@ -155,36 +184,40 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
             format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
             format.setByteBuffer("csd-1", ByteBuffer.wrap(csd1));
-            MediaCodec videoDecoder = MediaCodec.createDecoderByType(
+            sessionDecoder = MediaCodec.createDecoderByType(
                     MediaFormat.MIMETYPE_VIDEO_AVC);
-            decoder = videoDecoder;
-            videoDecoder.configure(format, surface, null, 0);
-            videoDecoder.start();
+            if (generation != sessionGeneration || !running) return;
+            decoder = sessionDecoder;
+            sessionDecoder.configure(format, surface, null, 0);
+            sessionDecoder.start();
             boolean udpReady = tryStartUdp(host);
             runOnUiThread(() -> status.setText("已连接 " + host + " · " + width + "×" + height
                     + (udpReady ? " · 低延迟模式" : " · 兼容模式")));
 
             if (udpReady) {
-                receiveUdpVideo(host, videoDecoder);
+                receiveUdpVideo(host, sessionDecoder);
             } else {
-                receiveTcpVideo(input, connection, videoDecoder);
+                receiveTcpVideo(input, connection, sessionDecoder);
             }
             runOnUiThread(() -> status.setText("屏幕画面连接已断开"));
         } catch (Exception error) {
-            if (running) runOnUiThread(() -> status.setText(
-                    "屏幕画面连接失败，请检查两台设备是否连接同一无线网络，并确认对方已开启屏幕共享。"));
+            if (generation == sessionGeneration && running) runOnUiThread(() -> {
+                if (generation == sessionGeneration) status.setText(
+                        "画面连接中断：" + (error.getMessage() == null ? "请检查网络和共享状态" : error.getMessage()));
+            });
         } finally {
-            running = false;
-            MediaCodec current = decoder;
-            decoder = null;
-            if (current != null) {
-                try { current.stop(); } catch (Exception ignored) { }
-                try { current.release(); } catch (Exception ignored) { }
+            if (generation == sessionGeneration) running = false;
+            if (decoder == sessionDecoder) decoder = null;
+            if (sessionDecoder != null) {
+                try { sessionDecoder.stop(); } catch (Exception ignored) { }
+                try { sessionDecoder.release(); } catch (Exception ignored) { }
             }
-            socket = null;
+            if (socket == null || socket.isClosed() || generation == sessionGeneration) socket = null;
             DatagramSocket udp = activeUdpSocket;
-            activeUdpSocket = null;
-            if (udp != null) udp.close();
+            if (udp != null && (generation == sessionGeneration || udp.isClosed())) {
+                activeUdpSocket = null;
+                udp.close();
+            }
         }
     }
 
@@ -437,23 +470,13 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private int[] mapToVideo(float x, float y) {
         int viewWidth = Math.max(1, surfaceView.getWidth());
         int viewHeight = Math.max(1, surfaceView.getHeight());
-        int sourceWidth = videoWidth > 0 ? videoWidth : viewWidth;
-        int sourceHeight = videoHeight > 0 ? videoHeight : viewHeight;
-        float scale = Math.min((float) viewWidth / sourceWidth,
-                (float) viewHeight / sourceHeight);
-        float renderedWidth = sourceWidth * scale;
-        float renderedHeight = sourceHeight * scale;
-        float left = (viewWidth - renderedWidth) / 2.0f;
-        float top = (viewHeight - renderedHeight) / 2.0f;
-        if (x < left || y < top || x >= left + renderedWidth
-                || y >= top + renderedHeight) return null;
-        float sourceX = Math.max(0.0f, Math.min(sourceWidth - 1.0f,
-                (x - left) / scale));
-        float sourceY = Math.max(0.0f, Math.min(sourceHeight - 1.0f,
-                (y - top) / scale));
+        // The decoder renders into the full-screen SurfaceView. Map touches over
+        // that same full area so the remote coordinates match the displayed image.
+        float normalizedX = Math.max(0.0f, Math.min(1.0f, x / viewWidth));
+        float normalizedY = Math.max(0.0f, Math.min(1.0f, y / viewHeight));
         return new int[] {
-                Math.round(sourceX * 10000.0f / Math.max(1, sourceWidth - 1)),
-                Math.round(sourceY * 10000.0f / Math.max(1, sourceHeight - 1))
+                Math.round(normalizedX * 10000.0f),
+                Math.round(normalizedY * 10000.0f)
         };
     }
 
@@ -473,8 +496,17 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                                 java.nio.charset.StandardCharsets.UTF_8));
                 output.println(command);
                 String response = input.readLine();
-                message = response != null && "WRC1|RESULT|OK".equals(response)
-                        ? "触控指令已执行" : "控制失败：" + response;
+                if (response != null && "WRC1|RESULT|OK".equals(response)) {
+                    message = "触控指令已执行";
+                } else if ("WRC1|ERROR|CONTROL_DISABLED".equals(response)) {
+                    message = "控制未开启：请在被控设备设置中开启“允许同 Wi-Fi 未配对控制”";
+                } else if ("WRC1|ERROR|INPUT_SERVICE_OFFLINE".equals(response)) {
+                    message = "控制不可用：请在被控设备启动 Shizuku 并授权本应用";
+                } else if ("WRC1|ERROR|NOT_SAME_WIFI".equals(response)) {
+                    message = "控制被拒绝：两台设备必须处于同一 Wi-Fi 网段";
+                } else {
+                    message = "控制失败：" + (response == null ? "对方无响应" : response);
+                }
             } catch (Exception error) {
                 message = "远程控制连接失败，请检查网络和对方设备状态。";
             }
@@ -499,6 +531,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
     private void stopViewer() {
         running = false;
+        sessionGeneration++;
         DatagramSocket udp = activeUdpSocket;
         activeUdpSocket = null;
         if (udp != null) udp.close();
