@@ -1,0 +1,241 @@
+package com.remote.wifi;
+
+import android.content.Context;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class LanDiscoveryService {
+    public interface Listener {
+        void onDevicesChanged(String summary);
+        void onStatus(String status);
+    }
+
+    private static final int DISCOVERY_PORT = 38471;
+    private static final int CONTROL_PORT = 38472;
+    private static final long DEVICE_TIMEOUT_MS = 9000L;
+
+    private final Context context;
+    private final Listener listener;
+    private final String deviceId = UUID.randomUUID().toString();
+    private final String deviceName = (Build.MANUFACTURER + " " + Build.MODEL).trim()
+            .replace("|", " ").replace("\n", " ");
+    private final Map<String, Peer> peers = new ConcurrentHashMap<>();
+    private final ExecutorService workers = Executors.newCachedThreadPool();
+    private volatile boolean running;
+    private DatagramSocket discoverySocket;
+    private ServerSocket serverSocket;
+
+    public LanDiscoveryService(Context context, Listener listener) {
+        this.context = context.getApplicationContext();
+        this.listener = listener;
+    }
+
+    public synchronized void start() {
+        if (running) return;
+        running = true;
+        workers.execute(this::runDiscoveryReceiver);
+        workers.execute(this::runDiscoverySender);
+        workers.execute(this::runControlServer);
+        listener.onStatus("局域网：正在搜索同一 Wi-Fi 下的设备…");
+    }
+
+    public synchronized void stop() {
+        running = false;
+        if (discoverySocket != null) discoverySocket.close();
+        if (serverSocket != null) {
+            try { serverSocket.close(); } catch (Exception ignored) { }
+        }
+        peers.clear();
+        listener.onDevicesChanged("尚未发现其他设备");
+        listener.onStatus("局域网：已停止");
+    }
+
+    public void close() {
+        stop();
+        workers.shutdownNow();
+    }
+
+    private void runDiscoveryReceiver() {
+        try {
+            DatagramSocket socket = new DatagramSocket(null);
+            socket.setReuseAddress(true);
+            socket.bind(new java.net.InetSocketAddress(DISCOVERY_PORT));
+            discoverySocket = socket;
+            byte[] buffer = new byte[1024];
+            while (running) {
+                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                socket.receive(packet);
+                String message = new String(packet.getData(), packet.getOffset(),
+                        packet.getLength(), StandardCharsets.UTF_8);
+                String[] fields = message.split("\\|", 4);
+                if (fields.length != 4 || !"WRC1".equals(fields[0])
+                        || deviceId.equals(fields[1])) continue;
+                String id = fields[1];
+                String name = fields[2].replace("\\n", " ");
+                int port;
+                try { port = Integer.parseInt(fields[3]); }
+                catch (NumberFormatException ignored) { continue; }
+                peers.put(id, new Peer(id, name, packet.getAddress(), port,
+                        System.currentTimeMillis()));
+                publishPeers();
+            }
+        } catch (Exception error) {
+            if (running) listener.onStatus("局域网发现接收失败：" + error.getMessage());
+        }
+    }
+
+    private void runDiscoverySender() {
+        while (running) {
+            try {
+                int ip = wifiIpAddress();
+                if (ip == 0) {
+                    listener.onStatus("局域网：请先连接 Wi-Fi");
+                } else {
+                    InetAddress broadcast = broadcastAddress(ip);
+                    String payload = "WRC1|" + deviceId + "|" + deviceName + "|" + CONTROL_PORT;
+                    byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
+                    DatagramSocket socket = new DatagramSocket();
+                    socket.setBroadcast(true);
+                    DatagramPacket packet = new DatagramPacket(bytes, bytes.length,
+                            broadcast, DISCOVERY_PORT);
+                    socket.send(packet);
+                    socket.close();
+                    prunePeers();
+                }
+                Thread.sleep(2000L);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception error) {
+                if (running) listener.onStatus("局域网广播失败：" + error.getMessage());
+                try { Thread.sleep(3000L); }
+                catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    private void runControlServer() {
+        try {
+            ServerSocket server = new ServerSocket(CONTROL_PORT);
+            serverSocket = server;
+            while (running) {
+                Socket client = server.accept();
+                workers.execute(() -> handleClient(client));
+            }
+        } catch (Exception error) {
+            if (running) listener.onStatus("控制通道启动失败：" + error.getMessage());
+        }
+    }
+
+    private void handleClient(Socket socket) {
+        try (Socket client = socket;
+             BufferedReader input = new BufferedReader(
+                     new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+             PrintWriter output = new PrintWriter(
+                     new OutputStreamWriter(client.getOutputStream(), StandardCharsets.UTF_8), true)) {
+            client.setSoTimeout(5000);
+            String line = input.readLine();
+            if (line != null && line.startsWith("WRC1|PING|")) {
+                output.println("WRC1|PONG|" + deviceId + "|" + deviceName);
+            } else {
+                output.println("WRC1|ERROR|BAD_HANDSHAKE");
+            }
+        } catch (Exception ignored) { }
+    }
+
+    public void testConnection(String host, int port, java.util.function.Consumer<String> callback) {
+        workers.execute(() -> {
+            String result;
+            try (Socket socket = new Socket()) {
+                socket.connect(new java.net.InetSocketAddress(host, port), 3000);
+                socket.setSoTimeout(3000);
+                PrintWriter output = new PrintWriter(
+                        new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
+                BufferedReader input = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                output.println("WRC1|PING|" + deviceId);
+                String response = input.readLine();
+                result = response != null && response.startsWith("WRC1|PONG|")
+                        ? "连接成功：" + host : "连接失败：对方协议响应异常";
+            } catch (Exception error) {
+                result = "连接失败：" + error.getMessage();
+            }
+            callback.accept(result);
+        });
+    }
+
+    private int wifiIpAddress() {
+        WifiManager wifi = (WifiManager) context.getApplicationContext()
+                .getSystemService(Context.WIFI_SERVICE);
+        if (wifi == null || !wifi.isWifiEnabled()) return 0;
+        return wifi.getConnectionInfo().getIpAddress();
+    }
+
+    private InetAddress broadcastAddress(int ip) throws Exception {
+        WifiManager wifi = (WifiManager) context.getApplicationContext()
+                .getSystemService(Context.WIFI_SERVICE);
+        if (wifi != null) {
+            android.net.DhcpInfo dhcp = wifi.getDhcpInfo();
+            if (dhcp != null && dhcp.ipAddress != 0 && dhcp.netmask != 0) {
+                int broadcast = (dhcp.ipAddress & dhcp.netmask) | ~dhcp.netmask;
+                byte[] bytes = new byte[] {
+                        (byte) (broadcast & 0xff), (byte) ((broadcast >> 8) & 0xff),
+                        (byte) ((broadcast >> 16) & 0xff), (byte) ((broadcast >> 24) & 0xff)
+                };
+                return InetAddress.getByAddress(bytes);
+            }
+        }
+        return InetAddress.getByName("255.255.255.255");
+    }
+
+    private void prunePeers() {
+        long now = System.currentTimeMillis();
+        boolean changed = peers.values().removeIf(peer -> now - peer.lastSeen > DEVICE_TIMEOUT_MS);
+        if (changed) publishPeers();
+    }
+
+    private void publishPeers() {
+        StringBuilder text = new StringBuilder();
+        for (Peer peer : peers.values()) {
+            if (text.length() > 0) text.append("\n");
+            text.append(peer.name).append("  ").append(peer.address.getHostAddress())
+                    .append(":").append(peer.port);
+        }
+        listener.onDevicesChanged(text.length() == 0 ? "尚未发现其他设备" : text.toString());
+    }
+
+    private static final class Peer {
+        final String id;
+        final String name;
+        final InetAddress address;
+        final int port;
+        final long lastSeen;
+
+        Peer(String id, String name, InetAddress address, int port, long lastSeen) {
+            this.id = id;
+            this.name = name;
+            this.address = address;
+            this.port = port;
+            this.lastSeen = lastSeen;
+        }
+    }
+}
