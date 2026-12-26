@@ -157,7 +157,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             runOnUiThread(() -> status.setText("屏幕画面连接已断开"));
         } catch (Exception error) {
             if (running) runOnUiThread(() -> status.setText(
-                    "画面连接失败，请检查网络：" + error.getMessage()));
+                    "屏幕画面连接失败，请检查两台设备是否连接同一无线网络，并确认对方已开启屏幕共享。"));
         } finally {
             running = false;
             MediaCodec current = decoder;
@@ -461,7 +461,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 message = response != null && "WRC1|RESULT|OK".equals(response)
                         ? "触控指令已执行" : "控制失败：" + response;
             } catch (Exception error) {
-                message = "控制连接失败，请检查网络：" + error.getMessage();
+                message = "远程控制连接失败，请检查网络和对方设备状态。";
             }
             final String result = message;
             if (!isFinishing()) runOnUiThread(() -> controlStatus.setText(result));
