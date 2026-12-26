@@ -223,6 +223,10 @@ public class ScreenCaptureService extends Service {
         // Ask the encoder to prioritize real-time interaction over power saving.
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
         encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+        // Record the actual codec selected by Android so Android 7 device tests can
+        // distinguish hardware/vendor encoders from software fallback implementations.
+        Log.i(TAG, "Selected H.264 encoder: " + encoder.getName()
+                + "; requested format=" + format);
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         encoderSurface = encoder.createInputSurface();
         encoder.start();
