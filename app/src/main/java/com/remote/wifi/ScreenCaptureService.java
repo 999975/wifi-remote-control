@@ -237,9 +237,17 @@ public class ScreenCaptureService extends Service {
         startServer();
         isSharingScreen = true;
         startUdpReceiver();
-        Thread senderThread = new Thread(this::sendQueuedPackets, "wrc-video-sender");
+        Thread senderThread = new Thread(() -> {
+            // Prioritize real-time screen packets over ordinary background tasks.
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+            sendQueuedPackets();
+        }, "wrc-video-sender");
         senderThread.start();
-        Thread drainThread = new Thread(this::drainEncoder, "wrc-h264-drain");
+        Thread drainThread = new Thread(() -> {
+            // Drain MediaCodec promptly to avoid holding encoded frames upstream.
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+            drainEncoder();
+        }, "wrc-h264-drain");
         drainThread.start();
     }
 
