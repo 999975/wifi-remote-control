@@ -31,7 +31,7 @@ public final class LanDiscoveryService {
     private static final long DEVICE_TIMEOUT_MS = 9000L;
 
     private final Context context;
-    private final Listener listener;
+    private volatile Listener listener;
     private final String deviceId = UUID.randomUUID().toString();
     private final String deviceName = (Build.MANUFACTURER + " " + Build.MODEL).trim()
             .replace("|", " ").replace("\n", " ");
@@ -50,6 +50,18 @@ public final class LanDiscoveryService {
 
     public void setAllowUnpairedControl(boolean allowed) { allowUnpairedControl = allowed; }
 
+    public void setListener(Listener listener) { this.listener = listener; }
+
+    private void notifyStatus(String status) {
+        Listener current = listener;
+        if (current != null) current.onStatus(status);
+    }
+
+    private void notifyDevicesChanged(String summary) {
+        Listener current = listener;
+        if (current != null) current.onDevicesChanged(summary);
+    }
+
     public void setRemoteInputService(IRemoteInputService service) { remoteInputService = service; }
 
     public synchronized void start() {
@@ -58,7 +70,7 @@ public final class LanDiscoveryService {
         workers.execute(this::runDiscoveryReceiver);
         workers.execute(this::runDiscoverySender);
         workers.execute(this::runControlServer);
-        listener.onStatus("局域网：正在搜索同一无线网络中的设备…");
+        notifyStatus("局域网：正在搜索同一无线网络中的设备…");
     }
 
     public synchronized void stop() {
@@ -68,7 +80,7 @@ public final class LanDiscoveryService {
             try { serverSocket.close(); } catch (Exception ignored) { }
         }
         peers.clear();
-        listener.onDevicesChanged("尚未发现其他设备");
+        notifyDevicesChanged("尚未发现其他设备");
         listener.onStatus("局域网：已停止");
     }
 
