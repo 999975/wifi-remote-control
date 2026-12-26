@@ -120,6 +120,14 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         if (keyCode == KeyEvent.KEYCODE_BACK) action = GLOBAL_ACTION_BACK;
         else if (keyCode == KeyEvent.KEYCODE_HOME) action = GLOBAL_ACTION_HOME;
         else if (keyCode == KeyEvent.KEYCODE_APP_SWITCH) action = GLOBAL_ACTION_RECENTS;
+        else if (keyCode == -100) action = GLOBAL_ACTION_NOTIFICATIONS;
+        else if (keyCode == -101) action = GLOBAL_ACTION_QUICK_SETTINGS;
+        else if (keyCode == -102) {
+            if (android.os.Build.VERSION.SDK_INT < 28) {
+                return "当前 Android 版本不支持无障碍锁屏操作";
+            }
+            action = GLOBAL_ACTION_LOCK_SCREEN;
+        }
         else if (keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
             AtomicBoolean clicked = new AtomicBoolean(false);
