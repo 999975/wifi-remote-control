@@ -76,6 +76,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Shizuku.addRequestPermissionResultListener(permissionListener);
+        shizukuStatus = new TextView(this);
+        inputServiceStatus = new TextView(this);
         buildUi();
         refreshShizukuStatus();
         lanService = new LanDiscoveryService(this, new LanDiscoveryService.Listener() {
@@ -195,6 +197,7 @@ public class MainActivity extends Activity {
         else page = buildSettingsPage();
         pageHost.addView(page, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (tab == 2) refreshShizukuStatus();
     }
 
     private ScrollView createPage() {
@@ -350,6 +353,12 @@ public class MainActivity extends Activity {
         shizukuStatus.setTextColor(Color.rgb(95, 103, 117));
         shizukuStatus.setPadding(0, dp(8), 0, dp(8));
         shizukuCard.addView(shizukuStatus, matchWrap());
+        inputServiceStatus = new TextView(this);
+        inputServiceStatus.setText("Shizuku 输入服务：尚未连接");
+        inputServiceStatus.setTextSize(13);
+        inputServiceStatus.setTextColor(Color.rgb(95, 103, 117));
+        inputServiceStatus.setPadding(0, dp(4), 0, dp(8));
+        shizukuCard.addView(inputServiceStatus, matchWrap());
         Button check = makeButton("检查 Shizuku 授权");
         check.setOnClickListener(v -> refreshShizukuStatus());
         shizukuCard.addView(check, matchWrap());
