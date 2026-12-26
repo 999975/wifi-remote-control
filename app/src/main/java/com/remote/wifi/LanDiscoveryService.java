@@ -89,16 +89,24 @@ public final class LanDiscoveryService {
                 socket.receive(packet);
                 String message = new String(packet.getData(), packet.getOffset(),
                         packet.getLength(), StandardCharsets.UTF_8);
-                String[] fields = message.split("\\|", 4);
-                if (fields.length != 4 || !"WRC1".equals(fields[0])
+                String[] fields = message.split("\\|", -1);
+                if ((fields.length != 4 && fields.length != 6) || !"WRC1".equals(fields[0])
                         || deviceId.equals(fields[1])) continue;
                 String id = fields[1];
                 String name = fields[2].replace("\\n", " ");
                 int port;
                 try { port = Integer.parseInt(fields[3]); }
                 catch (NumberFormatException ignored) { continue; }
+                boolean sharing = false;
+                if (fields.length == 6) {
+                    sharing = "1".equals(fields[4]);
+                    try {
+                        int streamPort = Integer.parseInt(fields[5]);
+                        if (streamPort != ScreenCaptureService.STREAM_PORT) sharing = false;
+                    } catch (NumberFormatException ignored) { sharing = false; }
+                }
                 peers.put(id, new Peer(id, name, packet.getAddress(), port,
-                        System.currentTimeMillis()));
+                        System.currentTimeMillis(), sharing));
                 publishPeers();
             }
         } catch (Exception error) {
@@ -114,7 +122,9 @@ public final class LanDiscoveryService {
                     listener.onStatus("局域网：请先连接 Wi-Fi");
                 } else {
                     InetAddress broadcast = broadcastAddress(ip);
-                    String payload = "WRC1|" + deviceId + "|" + deviceName + "|" + CONTROL_PORT;
+                    String payload = "WRC1|" + deviceId + "|" + deviceName + "|" + CONTROL_PORT
+                            + "|" + (ScreenCaptureService.isSharingScreen ? "1" : "0")
+                            + "|" + ScreenCaptureService.STREAM_PORT;
                     byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
                     DatagramSocket socket = new DatagramSocket();
                     socket.setBroadcast(true);
@@ -300,11 +310,13 @@ public final class LanDiscoveryService {
     private void publishPeers() {
         StringBuilder text = new StringBuilder();
         for (Peer peer : peers.values()) {
+            if (!peer.sharing) continue;
             if (text.length() > 0) text.append("\n");
             text.append(peer.name).append("  ").append(peer.address.getHostAddress())
                     .append(":").append(peer.port);
         }
-        listener.onDevicesChanged(text.length() == 0 ? "尚未发现其他设备" : text.toString());
+        listener.onDevicesChanged(text.length() == 0
+                ? "尚未发现正在共享屏幕的设备" : text.toString());
     }
 
     private static final class Peer {
@@ -313,13 +325,16 @@ public final class LanDiscoveryService {
         final InetAddress address;
         final int port;
         final long lastSeen;
+        final boolean sharing;
 
-        Peer(String id, String name, InetAddress address, int port, long lastSeen) {
+        Peer(String id, String name, InetAddress address, int port, long lastSeen,
+             boolean sharing) {
             this.id = id;
             this.name = name;
             this.address = address;
             this.port = port;
             this.lastSeen = lastSeen;
+            this.sharing = sharing;
         }
     }
 }
