@@ -246,6 +246,10 @@ public final class LanDiscoveryService {
                         int keyCode = parseInt(parts[2]);
                         result = RemoteAccessibilityService.key(keyCode);
                         if (result == null) result = "该按键暂不支持无障碍操作";
+                    } else if (parts.length == 3 && "WRC1".equals(parts[0])
+                            && "VOLUME".equals(parts[1])) {
+                        result = RemoteAccessibilityService.adjustMusicVolume(parts[2]);
+                        if (result == null) result = "无障碍服务已断开，请重新开启无障碍服务";
                     } else {
                         output.println("WRC1|ERROR|BAD_COMMAND");
                         break;
