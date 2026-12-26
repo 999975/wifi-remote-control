@@ -15,6 +15,8 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Switch;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 
 import rikka.shizuku.Shizuku;
 
@@ -27,6 +29,8 @@ public class MainActivity extends Activity {
     private TextView lanStatus;
     private TextView devicesView;
     private EditText ipInput;
+    private Spinner bitrateSpinner;
+    private static final int[] BITRATE_VALUES = {1000000, 2000000, 3000000, 4000000, 6000000};
     private LanDiscoveryService lanService;
     private IRemoteInputService remoteInputService;
     private Shizuku.UserServiceArgs userServiceArgs;
@@ -146,6 +150,34 @@ public class MainActivity extends Activity {
         projectionStatus.setTextSize(16);
         projectionStatus.setPadding(0, dp(16), 0, dp(8));
         root.addView(projectionStatus, params());
+
+        TextView bitrateTitle = new TextView(this);
+        bitrateTitle.setText("屏幕传输码率");
+        bitrateTitle.setTextSize(15);
+        bitrateTitle.setPadding(0, dp(10), 0, dp(2));
+        root.addView(bitrateTitle, params());
+
+        bitrateSpinner = new Spinner(this);
+        String[] bitrateLabels = {"1 Mbps（省流量）", "2 Mbps（默认）", "3 Mbps", "4 Mbps（更清晰）", "6 Mbps（高画质）"};
+        ArrayAdapter<String> bitrateAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, bitrateLabels);
+        bitrateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        bitrateSpinner.setAdapter(bitrateAdapter);
+        int savedBitrate = getPreferences(MODE_PRIVATE).getInt("screen_bitrate_bps", 2000000);
+        int selectedBitrate = 1;
+        for (int i = 0; i < BITRATE_VALUES.length; i++) {
+            if (BITRATE_VALUES[i] == savedBitrate) selectedBitrate = i;
+        }
+        bitrateSpinner.setSelection(selectedBitrate);
+        bitrateSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent,
+                    android.view.View view, int position, long id) {
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt("screen_bitrate_bps", BITRATE_VALUES[position]).apply();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        root.addView(bitrateSpinner, params());
 
         Button projection = new Button(this);
         projection.setText("授权屏幕采集");
@@ -374,6 +406,9 @@ public class MainActivity extends Activity {
                 service.setAction(ScreenCaptureService.ACTION_START);
                 service.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode);
                 service.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data);
+                int bitrate = getPreferences(MODE_PRIVATE)
+                        .getInt("screen_bitrate_bps", 2000000);
+                service.putExtra(ScreenCaptureService.EXTRA_BIT_RATE_BPS, bitrate);
                 try {
                     if (android.os.Build.VERSION.SDK_INT >= 26) {
                         startForegroundService(service);
