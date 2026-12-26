@@ -317,8 +317,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         int activeFrameId = Integer.MIN_VALUE;
         int highestSeenFrameId = Integer.MIN_VALUE;
         boolean needKeyFrame = true;
+        final int fragmentPayloadBytes = UDP_DATAGRAM_BYTES - UDP_HEADER_BYTES;
+        // Sender fragments are fixed-size except for the final fragment.
+        byte[] frameBuffer = new byte[4 * 1024 * 1024];
+        int[] fragmentLengths = new int[4096];
         int expectedFragments = 0;
-        byte[][] fragments = null;
         int receivedFragments = 0;
         int totalBytes = 0;
         long ptsUs = 0L;
@@ -361,7 +364,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     needKeyFrame = true;
                     requestKeyFrame = true;
                 }
-                if (fragments != null && receivedFragments < expectedFragments) {
+                if (activeFrameId != Integer.MIN_VALUE
+                        && receivedFragments < expectedFragments) {
                     needKeyFrame = true;
                     requestKeyFrame = true;
                 }
@@ -378,21 +382,30 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 highestSeenFrameId = frameId;
                 activeFrameId = frameId;
                 expectedFragments = fragmentCount;
-                fragments = new byte[fragmentCount][];
+                java.util.Arrays.fill(fragmentLengths, 0, fragmentCount, 0);
                 receivedFragments = 0;
                 totalBytes = 0;
                 ptsUs = packetPts;
                 flags = packetFlags;
             }
-            if (fragmentCount != expectedFragments || fragments[fragmentIndex] != null) continue;
-            byte[] part = new byte[payloadLength];
+            if (fragmentCount != expectedFragments || fragmentLengths[fragmentIndex] != 0) continue;
+            int fragmentOffset = fragmentIndex * fragmentPayloadBytes;
+            if (payloadLength > fragmentPayloadBytes || fragmentOffset < 0
+                    || fragmentOffset + payloadLength > frameBuffer.length
+                    || (fragmentIndex < fragmentCount - 1
+                            && payloadLength != fragmentPayloadBytes)) {
+                expectedFragments = 0;
+                activeFrameId = Integer.MIN_VALUE;
+                needKeyFrame = true;
+                continue;
+            }
             System.arraycopy(datagram.getData(), datagram.getOffset() + UDP_HEADER_BYTES,
-                    part, 0, payloadLength);
-            fragments[fragmentIndex] = part;
+                    frameBuffer, fragmentOffset, payloadLength);
+            fragmentLengths[fragmentIndex] = payloadLength;
             receivedFragments++;
             totalBytes += payloadLength;
-            if (totalBytes > 4 * 1024 * 1024) {
-                fragments = null;
+            if (totalBytes > frameBuffer.length) {
+                expectedFragments = 0;
                 activeFrameId = Integer.MIN_VALUE;
                 needKeyFrame = true;
                 long now = android.os.SystemClock.elapsedRealtime();
@@ -405,24 +418,23 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 continue;
             }
             if (receivedFragments == expectedFragments) {
-                byte[] frame = new byte[totalBytes];
-                int offset = 0;
+                int assembledBytes = 0;
                 for (int i = 0; i < expectedFragments; i++) {
-                    byte[] partBytes = fragments[i];
-                    if (partBytes == null) {
-                        offset = -1;
+                    int partLength = fragmentLengths[i];
+                    if (partLength <= 0 || (i < expectedFragments - 1
+                            && partLength != fragmentPayloadBytes)) {
+                        assembledBytes = -1;
                         break;
                     }
-                    System.arraycopy(partBytes, 0, frame, offset, partBytes.length);
-                    offset += partBytes.length;
+                    assembledBytes += partLength;
                 }
-                fragments = null;
                 activeFrameId = Integer.MIN_VALUE;
-                if (offset == totalBytes) {
+                if (assembledBytes == totalBytes) {
                     boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                     if (keyFrame) needKeyFrame = false;
                     if (!needKeyFrame) {
-                        boolean decoded = decodeVideoPacket(videoDecoder, frame, ptsUs, flags, decodeInfo);
+                        boolean decoded = decodeVideoPacket(videoDecoder, frameBuffer,
+                                totalBytes, ptsUs, flags, decodeInfo);
                         if (decoded) {
                             statsDecodedFrames++;
                         } else {
@@ -475,7 +487,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
             if (needKeyFrame && !keyFrame) continue;
             if (keyFrame) needKeyFrame = false;
-            if (!decodeVideoPacket(videoDecoder, packet, ptsUs, flags, decodeInfo)) {
+            if (!decodeVideoPacket(videoDecoder, packet, packet.length, ptsUs, flags, decodeInfo)) {
                 // TCP compatibility mode has no key-frame request command. Keep the
                 // existing TCP session and resume at the encoder's next periodic IDR.
                 needKeyFrame = true;
@@ -484,7 +496,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     }
 
     private boolean decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
-            long ptsUs, int flags, MediaCodec.BufferInfo info) throws IOException {
+            int packetLength, long ptsUs, int flags, MediaCodec.BufferInfo info) throws IOException {
         int inputIndex = -1;
         long inputDeadline = android.os.SystemClock.elapsedRealtime() + 1000L;
         while (running && inputIndex < 0
@@ -498,11 +510,12 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             throw new IOException("无法获取视频解码缓冲区");
         }
         inputBuffer.clear();
-        if (packet.length > inputBuffer.remaining()) {
+        if (packetLength <= 0 || packetLength > packet.length
+                || packetLength > inputBuffer.remaining()) {
             throw new IOException("画面数据超过解码缓冲区容量");
         }
-        inputBuffer.put(packet);
-        videoDecoder.queueInputBuffer(inputIndex, 0, packet.length, ptsUs, flags);
+        inputBuffer.put(packet, 0, packetLength);
+        videoDecoder.queueInputBuffer(inputIndex, 0, packetLength, ptsUs, flags);
         int outputIndex = videoDecoder.dequeueOutputBuffer(info, 5_000);
         while (outputIndex >= 0) {
             videoDecoder.releaseOutputBuffer(outputIndex, true);
