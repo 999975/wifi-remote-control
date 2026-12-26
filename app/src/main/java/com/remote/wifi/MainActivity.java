@@ -152,6 +152,16 @@ public class MainActivity extends Activity {
         projection.setOnClickListener(v -> requestProjection());
         root.addView(projection, params());
 
+        Button stopProjection = new Button(this);
+        stopProjection.setText("停止屏幕采集");
+        stopProjection.setOnClickListener(v -> {
+            Intent service = new Intent(this, ScreenCaptureService.class);
+            service.setAction(ScreenCaptureService.ACTION_STOP);
+            startService(service);
+            projectionStatus.setText("屏幕采集：已请求停止");
+        });
+        root.addView(stopProjection, params());
+
         lanStatus = new TextView(this);
         lanStatus.setTextSize(16);
         lanStatus.setPadding(0, dp(22), 0, dp(8));
