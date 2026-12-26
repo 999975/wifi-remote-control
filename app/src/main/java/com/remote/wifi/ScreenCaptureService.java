@@ -481,6 +481,11 @@ public class ScreenCaptureService extends Service {
     }
 
     private void sendQueuedPackets() {
+        // The sender is the sole owner of this reusable UDP datagram storage.
+        // Reuse it across frames to avoid allocating a 1,200-byte array per frame.
+        byte[] udpBuffer = new byte[UDP_DATAGRAM_BYTES];
+        ByteBuffer udpDatagram = ByteBuffer.wrap(udpBuffer);
+        DatagramPacket udpOutgoing = new DatagramPacket(udpBuffer, udpBuffer.length);
         while (running) {
             Socket sendingSocket = null;
             try {
@@ -501,7 +506,7 @@ public class ScreenCaptureService extends Service {
                     continue;
                 }
                 if (udpEndpoint != null) {
-                    sendUdpFrame(packet, udpEndpoint);
+                    sendUdpFrame(packet, udpEndpoint, udpBuffer, udpDatagram, udpOutgoing);
                 } else if (output != null) {
                     // Compatibility fallback for older viewers without UDP support.
                     output.writeInt(packet.data.length);
@@ -524,7 +529,8 @@ public class ScreenCaptureService extends Service {
     }
 
 
-    private void sendUdpFrame(EncodedPacket packet, InetSocketAddress endpoint)
+    private void sendUdpFrame(EncodedPacket packet, InetSocketAddress endpoint,
+                              byte[] bytes, ByteBuffer datagram, DatagramPacket outgoing)
             throws IOException {
         DatagramSocket udp = videoUdpSocket;
         if (udp == null || udp.isClosed()) return;
@@ -535,11 +541,9 @@ public class ScreenCaptureService extends Service {
             return;
         }
 
-        // Reuse one datagram buffer for every fragment of this access unit.
-        // DatagramSocket.send() consumes the current bytes before the buffer is reused.
-        byte[] bytes = new byte[UDP_DATAGRAM_BYTES];
-        ByteBuffer datagram = ByteBuffer.wrap(bytes);
-        DatagramPacket outgoing = new DatagramPacket(bytes, bytes.length, endpoint);
+        // This method runs only on the sender thread, so its datagram storage can
+        // be reused safely for every fragment and every frame.
+        outgoing.setSocketAddress(endpoint);
         int frameId = ++nextUdpFrameId;
         for (int index = 0; index < total; index++) {
             int offset = index * payloadBytes;
