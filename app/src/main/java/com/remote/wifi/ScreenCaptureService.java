@@ -46,7 +46,8 @@ public class ScreenCaptureService extends Service {
     private MediaCodec encoder;
     private Surface encoderSurface;
     private ServerSocket serverSocket;
-    private volatile Socket clientSocket;\n    private volatile DataOutputStream clientOutput;
+    private volatile Socket clientSocket;
+    private volatile DataOutputStream clientOutput;
     private volatile byte[] codecConfig;
     private volatile boolean running;
     private int videoWidth;
