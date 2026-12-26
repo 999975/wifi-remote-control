@@ -228,7 +228,7 @@ public final class LanDiscoveryService {
                             output.println("WRC1|NODES|" + encodedTree);
                         }
                         commands++;
-                        if (commands >= 100) break;
+                        if (commands >= 1000) break;
                         line = input.readLine();
                         continue;
                     }
@@ -280,7 +280,7 @@ public final class LanDiscoveryService {
                     output.println("WRC1|RESULT|REJECTED|" + detail);
                 }
                 commands++;
-                if (commands >= 100) break;
+                if (commands >= 1000) break;
                 line = input.readLine();
             } while (line != null && running);
         } catch (Exception ignored) { }
