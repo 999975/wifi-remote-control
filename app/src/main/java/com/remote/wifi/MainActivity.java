@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private LinearLayout bottomNav;
     private int selectedTab = 0;
 
+    private static LanDiscoveryService sharedLanService;
     private LanDiscoveryService lanService;
     private IRemoteInputService remoteInputService;
     private Shizuku.UserServiceArgs userServiceArgs;
@@ -80,7 +81,7 @@ public class MainActivity extends Activity {
         inputServiceStatus = new TextView(this);
         buildUi();
         refreshShizukuStatus();
-        lanService = new LanDiscoveryService(this, new LanDiscoveryService.Listener() {
+        LanDiscoveryService.Listener uiListener = new LanDiscoveryService.Listener() {
             @Override public void onDevicesChanged(String summary) {
                 runOnUiThread(() -> {
                     updateDiscoveredDevices(summary);
@@ -91,7 +92,13 @@ public class MainActivity extends Activity {
                     if (lanStatus != null) lanStatus.setText(status);
                 });
             }
-        });
+        };
+        if (sharedLanService == null) {
+            sharedLanService = new LanDiscoveryService(getApplicationContext(), uiListener);
+        } else {
+            sharedLanService.setListener(uiListener);
+        }
+        lanService = sharedLanService;
         lanService.setAllowUnpairedControl(getPreferences(MODE_PRIVATE)
                 .getBoolean("allow_unpaired_control", false));
         lanService.start();
@@ -100,11 +107,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener);
-        if (userServiceArgs != null) {
-            try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true); }
-            catch (Throwable ignored) { }
-        }
-        if (lanService != null) lanService.close();
+        // Screen sharing and LAN control are app-process services. Do not stop them
+        // or unbind Shizuku just because this Activity is sent to the background.
         super.onDestroy();
     }
 
