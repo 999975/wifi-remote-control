@@ -209,6 +209,20 @@ public final class LanDiscoveryService {
                 String[] parts = line.split("\\|");
                 String result;
                 try {
+                    if (parts.length == 2 && "WRC1".equals(parts[0]) && "DUMP_NODES".equals(parts[1])) {
+                        if (!RemoteAccessibilityService.isConnected()) {
+                            output.println("WRC1|NODES_ERROR|ACCESSIBILITY_OFFLINE");
+                        } else {
+                            String tree = RemoteAccessibilityService.dumpWindowTree();
+                            String encodedTree = android.util.Base64.encodeToString(
+                                    tree.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                            output.println("WRC1|NODES|" + encodedTree);
+                        }
+                        commands++;
+                        if (commands >= 100) break;
+                        line = input.readLine();
+                        continue;
+                    }
                     boolean useAccessibility = preferAccessibility
                             && RemoteAccessibilityService.isConnected();
                     if (parts.length == 4 && "WRC1".equals(parts[0]) && "TAP".equals(parts[1])) {
