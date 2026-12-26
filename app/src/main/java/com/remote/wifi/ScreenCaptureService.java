@@ -18,6 +18,8 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Surface;
@@ -90,7 +92,10 @@ public class ScreenCaptureService extends Service {
     private volatile boolean awaitingKeyFrame;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback wifiNetworkCallback;
-    private volatile boolean stoppingForWifiLoss;
+    private volatile boolean networkPaused;
+    private final Object networkLock = new Object();
+    private final Handler networkHandler = new Handler(Looper.getMainLooper());
+    private final Runnable networkResumeRunnable = this::resumeNetworkTransport;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -238,11 +243,12 @@ public class ScreenCaptureService extends Service {
     }
 
     private void startServer() throws IOException {
-        serverSocket = new ServerSocket(STREAM_PORT);
+        final ServerSocket listeningSocket = new ServerSocket(STREAM_PORT);
+        serverSocket = listeningSocket;
         Thread serverThread = new Thread(() -> {
-            while (running) {
+            while (running && serverSocket == listeningSocket && !listeningSocket.isClosed()) {
                 try {
-                    Socket accepted = serverSocket.accept();
+                    Socket accepted = listeningSocket.accept();
                     if (!isUnpairedAccessEnabled() || !isSameWifiSubnet(accepted.getInetAddress())) {
                         accepted.close();
                         continue;
@@ -299,7 +305,10 @@ public class ScreenCaptureService extends Service {
                     Log.i(TAG, "Video client connected: " + accepted.getInetAddress()
                             + "; TCP signaling " + STREAM_PORT + ", UDP video " + VIDEO_UDP_PORT);
                 } catch (IOException error) {
-                    if (running) Log.w(TAG, "Video accept failed", error);
+                    if (running && serverSocket == listeningSocket) {
+                        Log.w(TAG, "Video accept failed", error);
+                    }
+                    break;
                 }
             }
         }, "wrc-video-server");
@@ -309,15 +318,16 @@ public class ScreenCaptureService extends Service {
 
     // TCP remains the session/signaling channel. Video access units travel over UDP.
     private void startUdpReceiver() throws IOException {
-        videoUdpSocket = new DatagramSocket(VIDEO_UDP_PORT);
-        videoUdpSocket.setReceiveBufferSize(512 * 1024);
-        videoUdpSocket.setSendBufferSize(512 * 1024);
+        final DatagramSocket listeningSocket = new DatagramSocket(VIDEO_UDP_PORT);
+        listeningSocket.setReceiveBufferSize(512 * 1024);
+        listeningSocket.setSendBufferSize(512 * 1024);
+        videoUdpSocket = listeningSocket;
         Thread receiver = new Thread(() -> {
             byte[] data = new byte[64];
-            while (running && videoUdpSocket != null && !videoUdpSocket.isClosed()) {
+            while (running && videoUdpSocket == listeningSocket && !listeningSocket.isClosed()) {
                 try {
                     DatagramPacket packet = new DatagramPacket(data, data.length);
-                    videoUdpSocket.receive(packet);
+                    listeningSocket.receive(packet);
                     if (packet.getLength() < 8) continue;
                     ByteBuffer message = ByteBuffer.wrap(
                             packet.getData(), packet.getOffset(), packet.getLength());
@@ -336,7 +346,7 @@ public class ScreenCaptureService extends Service {
                         ByteBuffer ack = ByteBuffer.allocate(8);
                         ack.putInt(UDP_MAGIC);
                         ack.putInt(UDP_ACK);
-                        videoUdpSocket.send(new DatagramPacket(
+                        listeningSocket.send(new DatagramPacket(
                                 ack.array(), ack.array().length, endpoint));
                         Log.i(TAG, "UDP video endpoint registered: " + endpoint);
                     } else if (type == UDP_NEED_KEY_FRAME
@@ -351,9 +361,14 @@ public class ScreenCaptureService extends Service {
                         }
                     }
                 } catch (IOException error) {
-                    if (running) Log.w(TAG, "UDP registration receive failed", error);
+                    if (running && videoUdpSocket == listeningSocket) {
+                        Log.w(TAG, "UDP registration receive failed", error);
+                    }
+                    break;
                 } catch (Exception error) {
-                    if (running) Log.w(TAG, "UDP registration rejected", error);
+                    if (running && videoUdpSocket == listeningSocket) {
+                        Log.w(TAG, "UDP registration rejected", error);
+                    }
                 }
             }
         }, "wrc-video-udp-handshake");
@@ -593,13 +608,15 @@ public class ScreenCaptureService extends Service {
         if (connectivityManager == null) return;
         wifiNetworkCallback = new ConnectivityManager.NetworkCallback() {
             @Override public void onLost(Network network) {
-                // Only pause sharing when Wi-Fi itself is gone. A mobile-network change
-                // must not stop an otherwise working local Wi-Fi session.
                 if (wifiIpAddress() == 0) {
-                    Log.w(TAG, "Wi-Fi disconnected; stopping screen sharing until user starts it again");
-                    stoppingForWifiLoss = true;
-                    stopCapture();
-                    stopSelf();
+                    pauseNetworkTransport();
+                }
+            }
+
+            @Override public void onAvailable(Network network) {
+                if (networkPaused) {
+                    networkHandler.removeCallbacks(networkResumeRunnable);
+                    networkHandler.postDelayed(networkResumeRunnable, 800L);
                 }
             }
         };
@@ -609,14 +626,63 @@ public class ScreenCaptureService extends Service {
                     .build();
             connectivityManager.registerNetworkCallback(request, wifiNetworkCallback);
             if (wifiIpAddress() == 0) {
-                Log.w(TAG, "Wi-Fi is unavailable; screen sharing cannot remain active");
-                stoppingForWifiLoss = true;
-                stopCapture();
-                stopSelf();
+                pauseNetworkTransport();
             }
         } catch (Exception error) {
             Log.w(TAG, "Unable to monitor Wi-Fi connectivity", error);
             wifiNetworkCallback = null;
+        }
+    }
+
+    private void pauseNetworkTransport() {
+        synchronized (networkLock) {
+            if (!running || networkPaused) return;
+            networkPaused = true;
+            isSharingScreen = false;
+            sendQueue.clear();
+            awaitingKeyFrame = true;
+            Socket activeClient = clientSocket;
+            if (activeClient != null) disconnectVideoClient(activeClient, "Wi-Fi disconnected");
+            ServerSocket oldServer = serverSocket;
+            serverSocket = null;
+            if (oldServer != null) {
+                try { oldServer.close(); } catch (IOException ignored) { }
+            }
+            DatagramSocket oldUdp = videoUdpSocket;
+            videoUdpSocket = null;
+            if (oldUdp != null) oldUdp.close();
+            Log.i(TAG, "Wi-Fi disconnected; keeping screen capture alive and pausing network transport");
+        }
+    }
+
+    private void resumeNetworkTransport() {
+        synchronized (networkLock) {
+            if (!running || !networkPaused) return;
+            if (wifiIpAddress() == 0) {
+                networkHandler.postDelayed(networkResumeRunnable, 1500L);
+                return;
+            }
+            try {
+                startServer();
+                startUdpReceiver();
+                networkPaused = false;
+                isSharingScreen = true;
+                sendQueue.clear();
+                awaitingKeyFrame = true;
+                requestSyncFrame();
+                Log.i(TAG, "Wi-Fi restored; screen sharing network transport is available again");
+            } catch (Exception error) {
+                ServerSocket failedServer = serverSocket;
+                serverSocket = null;
+                if (failedServer != null) {
+                    try { failedServer.close(); } catch (IOException ignored) { }
+                }
+                DatagramSocket failedUdp = videoUdpSocket;
+                videoUdpSocket = null;
+                if (failedUdp != null) failedUdp.close();
+                Log.w(TAG, "Unable to restore screen-sharing network transport; retrying", error);
+                networkHandler.postDelayed(networkResumeRunnable, 1500L);
+            }
         }
     }
 
@@ -632,6 +698,7 @@ public class ScreenCaptureService extends Service {
     }
 
     private void unregisterWifiNetworkCallback() {
+        networkHandler.removeCallbacks(networkResumeRunnable);
         if (connectivityManager != null && wifiNetworkCallback != null) {
             try { connectivityManager.unregisterNetworkCallback(wifiNetworkCallback); }
             catch (Exception ignored) { }
@@ -643,6 +710,7 @@ public class ScreenCaptureService extends Service {
     private void stopCapture() {
         if (stopping) return;
         unregisterWifiNetworkCallback();
+        synchronized (networkLock) { networkPaused = false; }
         stopping = true;
         running = false;
         isSharingScreen = false;
