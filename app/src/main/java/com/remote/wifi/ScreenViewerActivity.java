@@ -59,7 +59,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
-        status.setText("等待屏幕画面连接…");
+        status.setText("正在等待屏幕画面…");
         status.setPadding(16, 16, 16, 16);
         layout.addView(status, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -80,7 +80,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         controlStatus = new TextView(this);
-        controlStatus.setText("触摸画面可控制对方设备");
+        controlStatus.setText("触摸屏幕即可控制对方设备");
         controlStatus.setPadding(16, 4, 16, 8);
         layout.addView(controlStatus, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -119,17 +119,17 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             int height = input.readInt();
             if (magic != STREAM_MAGIC || width < 2 || height < 2
                     || width > 4096 || height > 4096) {
-                throw new IOException("视频流格式不正确");
+                throw new IOException("屏幕画面数据格式不正确");
             }
             int csd0Length = input.readInt();
             if (csd0Length <= 0 || csd0Length > 65536) {
-                throw new IOException("H.264 SPS 数据异常");
+                throw new IOException("视频编码参数异常");
             }
             byte[] csd0 = new byte[csd0Length];
             input.readFully(csd0);
             int csd1Length = input.readInt();
             if (csd1Length <= 0 || csd1Length > 65536) {
-                throw new IOException("H.264 PPS 数据异常");
+                throw new IOException("视频编码参数异常");
             }
             byte[] csd1 = new byte[csd1Length];
             input.readFully(csd1);
@@ -147,7 +147,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             videoDecoder.start();
             boolean udpReady = tryStartUdp(host);
             runOnUiThread(() -> status.setText("已连接 " + host + " · " + width + "×" + height
-                    + (udpReady ? " · UDP低延迟" : " · TCP兼容模式")));
+                    + (udpReady ? " · 低延迟模式" : " · 兼容模式")));
 
             if (udpReady) {
                 receiveUdpVideo(host, videoDecoder);
@@ -157,7 +157,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             runOnUiThread(() -> status.setText("屏幕画面连接已断开"));
         } catch (Exception error) {
             if (running) runOnUiThread(() -> status.setText(
-                    "画面连接失败：" + error.getMessage()));
+                    "画面连接失败，请检查网络：" + error.getMessage()));
         } finally {
             running = false;
             MediaCodec current = decoder;
@@ -213,7 +213,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
     private void receiveUdpVideo(String host, MediaCodec videoDecoder) throws IOException {
         DatagramSocket udp = activeUdpSocket;
-        if (udp == null) throw new IOException("UDP视频通道未建立");
+        if (udp == null) throw new IOException("低延迟传输通道未建立");
         byte[] buffer = new byte[UDP_DATAGRAM_BYTES];
         int activeFrameId = Integer.MIN_VALUE;
         int highestSeenFrameId = Integer.MIN_VALUE;
@@ -332,7 +332,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                                 / Math.max(1L, statsNow - statsWindowStartMs);
                         final long losses = statsLossEvents;
                         runOnUiThread(() -> status.setText("已连接 " + host
-                                + " · UDP低延迟 · " + fps + " FPS · 丢帧事件 " + losses));
+                                + " · 低延迟模式 · " + fps + " 帧/秒 · 丢帧次数 " + losses));
                         statsDecodedFrames = 0L;
                         statsWindowStartMs = statsNow;
                     }
@@ -353,7 +353,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             long ptsUs = input.readLong();
             int flags = input.readInt();
             if (length <= 0 || length > 4 * 1024 * 1024) {
-                throw new IOException("视频数据包长度异常：" + length);
+                throw new IOException("画面数据长度异常：" + length);
             }
             byte[] packet = new byte[length];
             input.readFully(packet);
@@ -370,12 +370,12 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             inputIndex = videoDecoder.dequeueInputBuffer(5_000);
         }
         if (!running) return;
-        if (inputIndex < 0) throw new IOException("解码器输入缓冲区繁忙");
+        if (inputIndex < 0) throw new IOException("画面解码缓冲区繁忙");
         ByteBuffer inputBuffer = videoDecoder.getInputBuffer(inputIndex);
         if (inputBuffer == null) return;
         inputBuffer.clear();
         if (packet.length > inputBuffer.remaining()) {
-            throw new IOException("视频帧超过解码缓冲区");
+            throw new IOException("画面数据超过解码缓冲区容量");
         }
         inputBuffer.put(packet);
         videoDecoder.queueInputBuffer(inputIndex, 0, packet.length, ptsUs, flags);
@@ -461,7 +461,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 message = response != null && "WRC1|RESULT|OK".equals(response)
                         ? "触控指令已执行" : "控制失败：" + response;
             } catch (Exception error) {
-                message = "控制连接失败：" + error.getMessage();
+                message = "控制连接失败，请检查网络：" + error.getMessage();
             }
             final String result = message;
             if (!isFinishing()) runOnUiThread(() -> controlStatus.setText(result));
