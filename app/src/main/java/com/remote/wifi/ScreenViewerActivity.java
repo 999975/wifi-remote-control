@@ -153,11 +153,16 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 byte[] packet = new byte[length];
                 input.readFully(packet);
 
-                int inputIndex;
-                do {
+                int inputIndex = -1;
+                long inputDeadline = android.os.SystemClock.elapsedRealtime() + 2000L;
+                while (running && inputIndex < 0
+                        && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
                     inputIndex = videoDecoder.dequeueInputBuffer(10_000);
-                } while (running && inputIndex < 0);
+                }
                 if (!running) break;
+                if (inputIndex < 0) {
+                    throw new IOException("解码器长时间没有可用输入缓冲区");
+                }
                 ByteBuffer inputBuffer = videoDecoder.getInputBuffer(inputIndex);
                 if (inputBuffer == null) continue;
                 inputBuffer.clear();
@@ -167,11 +172,13 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 inputBuffer.put(packet);
                 videoDecoder.queueInputBuffer(inputIndex, 0, packet.length, ptsUs, flags);
 
-                int outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
+                int outputIndex = videoDecoder.dequeueOutputBuffer(info, 10_000);
                 while (outputIndex >= 0) {
                     videoDecoder.releaseOutputBuffer(outputIndex, true);
                     outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
                 }
+                // INFO_TRY_AGAIN_LATER and INFO_OUTPUT_FORMAT_CHANGED are
+                // normal decoder states; the next frame continues the loop.
             }
             runOnUiThread(() -> status.setText("屏幕画面连接已断开"));
         } catch (Exception error) {
