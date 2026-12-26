@@ -129,6 +129,10 @@ public class ScreenCaptureService extends Service {
     }
 
     private void startCapture() throws Exception {
+        stopping = false;
+        csd0 = null;
+        csd1 = null;
+        encodedFrames = 0;
         DisplayMetrics metrics = new DisplayMetrics();
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         windowManager.getDefaultDisplay().getRealMetrics(metrics);
