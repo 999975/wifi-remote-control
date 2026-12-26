@@ -12,6 +12,8 @@ import android.net.Network;
 import android.net.NetworkRequest;
 import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
@@ -222,14 +224,7 @@ public class ScreenCaptureService extends Service {
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         // Ask the encoder to prioritize real-time interaction over power saving.
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-        encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-        // Record the actual codec selected by Android so Android 7 device tests can
-        // distinguish hardware/vendor encoders from software fallback implementations.
-        Log.i(TAG, "Selected H.264 encoder: " + encoder.getName()
-                + "; requested format=" + format);
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        encoderSurface = encoder.createInputSurface();
-        encoder.start();
+        createEncoderWithFallback(format);
 
         virtualDisplay = projection.createVirtualDisplay(
                 "WRC-H264-Capture", videoWidth, videoHeight, density,
@@ -246,6 +241,73 @@ public class ScreenCaptureService extends Service {
         senderThread.start();
         Thread drainThread = new Thread(this::drainEncoder, "wrc-h264-drain");
         drainThread.start();
+    }
+
+    /**
+     * Prefer a vendor hardware AVC encoder, then fall back to a software AVC encoder.
+     * This uses APIs available on Android 7.0; newer hardware-acceleration flags are
+     * intentionally avoided so the Android 7 target follows the same selection path.
+     */
+    private void createEncoderWithFallback(MediaFormat format) throws Exception {
+        MediaCodecInfo[] codecs = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+        Exception lastError = null;
+        for (int pass = 0; pass < 2; pass++) {
+            for (MediaCodecInfo codecInfo : codecs) {
+                if (!codecInfo.isEncoder() || !supportsAvc(codecInfo)) continue;
+                boolean software = isKnownSoftwareEncoder(codecInfo.getName());
+                if ((pass == 0 && software) || (pass == 1 && !software)) continue;
+
+                MediaCodec candidate = null;
+                Surface candidateSurface = null;
+                try {
+                    candidate = MediaCodec.createByCodecName(codecInfo.getName());
+                    candidate.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    candidateSurface = candidate.createInputSurface();
+                    candidate.start();
+                    encoder = candidate;
+                    encoderSurface = candidateSurface;
+                    Log.i(TAG, "Selected H.264 " + (software ? "software" : "hardware-priority")
+                            + " encoder: " + codecInfo.getName()
+                            + "; requested format=" + format);
+                    return;
+                } catch (Exception error) {
+                    lastError = error;
+                    Log.w(TAG, "H.264 " + (software ? "software" : "hardware-priority")
+                            + " encoder unavailable: " + codecInfo.getName(), error);
+                    if (candidateSurface != null) {
+                        try { candidateSurface.release(); } catch (Exception ignored) { }
+                    }
+                    if (candidate != null) {
+                        try { candidate.stop(); } catch (Exception ignored) { }
+                        try { candidate.release(); } catch (Exception ignored) { }
+                    }
+                }
+            }
+        }
+        if (lastError != null) {
+            throw new IllegalStateException("没有可用的 H.264 硬件或软件编码器", lastError);
+        }
+        throw new IllegalStateException("设备没有提供 H.264 编码器");
+    }
+
+    private boolean supportsAvc(MediaCodecInfo codecInfo) {
+        try {
+            for (String type : codecInfo.getSupportedTypes()) {
+                if (MediaFormat.MIMETYPE_VIDEO_AVC.equalsIgnoreCase(type)) return true;
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Unable to inspect codec capabilities: " + codecInfo.getName(), error);
+        }
+        return false;
+    }
+
+    private boolean isKnownSoftwareEncoder(String name) {
+        String lower = name == null ? "" : name.toLowerCase(java.util.Locale.US);
+        return lower.startsWith("omx.google.")
+                || lower.startsWith("c2.android.")
+                || lower.startsWith("omx.ffmpeg.")
+                || lower.contains("avcodec")
+                || lower.contains("software");
     }
 
     private int even(int value) {
