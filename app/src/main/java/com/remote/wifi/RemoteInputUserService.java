@@ -59,11 +59,6 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
         }
     }
 
-    @Override
-    public void destroy() {
-        System.exit(0);
-    }
-
     private boolean validCoordinate(int value) {
         return value >= 0 && value <= 10000;
     }
