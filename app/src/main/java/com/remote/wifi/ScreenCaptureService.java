@@ -18,6 +18,9 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Surface;
 import android.view.WindowManager;
+import android.net.wifi.WifiManager;
+import android.net.wifi.DhcpInfo;
+import java.net.InetAddress;
 
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
@@ -44,6 +47,7 @@ public class ScreenCaptureService extends Service {
     private Surface encoderSurface;
     private ServerSocket serverSocket;
     private volatile Socket clientSocket;\n    private volatile DataOutputStream clientOutput;
+    private volatile byte[] codecConfig;
     private volatile boolean running;
     private int videoWidth;
     private int videoHeight;
@@ -165,6 +169,10 @@ public class ScreenCaptureService extends Service {
             while (running) {
                 try {
                     Socket accepted = serverSocket.accept();
+                    if (!isSameWifiSubnet(accepted.getInetAddress())) {
+                        accepted.close();
+                        continue;
+                    }
                     accepted.setTcpNoDelay(true);
                     accepted.setSendBufferSize(256 * 1024);
                     Socket previous = clientSocket;
@@ -179,6 +187,8 @@ public class ScreenCaptureService extends Service {
                     stream.writeInt(videoHeight);
                     stream.flush();
                     clientOutput = stream;
+                    byte[] config = codecConfig;
+                    if (config != null) sendPacket(config, 0L, MediaCodec.BUFFER_FLAG_CODEC_CONFIG);
                     Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
                 } catch (IOException error) {
                     if (running) Log.w(TAG, "Video accept failed", error);
@@ -206,6 +216,9 @@ public class ScreenCaptureService extends Service {
                     buffer.position(info.offset);
                     buffer.limit(info.offset + info.size);
                     buffer.get(packet);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                        codecConfig = packet.clone();
+                    }
                     sendPacket(packet, info.presentationTimeUs, info.flags);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
                         encodedFrames++;
@@ -240,6 +253,36 @@ public class ScreenCaptureService extends Service {
                 clientSocket = null;
                 clientOutput = null;
             }
+        }
+    }
+
+    private boolean isSameWifiSubnet(InetAddress remote) {
+        try {
+            if (!(remote instanceof java.net.Inet4Address)) return false;
+            WifiManager wifi = (WifiManager) getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            DhcpInfo dhcp = wifi == null ? null : wifi.getDhcpInfo();
+            if (dhcp == null || dhcp.ipAddress == 0 || dhcp.netmask == 0) return false;
+            byte[] local = new byte[] {
+                    (byte) (dhcp.ipAddress & 0xff),
+                    (byte) ((dhcp.ipAddress >> 8) & 0xff),
+                    (byte) ((dhcp.ipAddress >> 16) & 0xff),
+                    (byte) ((dhcp.ipAddress >> 24) & 0xff)
+            };
+            byte[] mask = new byte[] {
+                    (byte) (dhcp.netmask & 0xff),
+                    (byte) ((dhcp.netmask >> 8) & 0xff),
+                    (byte) ((dhcp.netmask >> 16) & 0xff),
+                    (byte) ((dhcp.netmask >> 24) & 0xff)
+            };
+            byte[] peer = remote.getAddress();
+            for (int i = 0; i < 4; i++) {
+                if ((local[i] & mask[i]) != (peer[i] & mask[i])) return false;
+            }
+            return true;
+        } catch (Exception error) {
+            Log.w(TAG, "Unable to validate video peer subnet", error);
+            return false;
         }
     }
 
