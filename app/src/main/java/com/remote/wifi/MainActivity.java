@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.IBinder;
 import android.view.Gravity;
 import android.view.View;
@@ -94,7 +96,13 @@ public class MainActivity extends Activity {
             inputServiceBinding = false;
             remoteInputService = null;
             if (lanService != null) lanService.setRemoteInputService(null);
-            if (inputServiceStatus != null) inputServiceStatus.setText("Shizuku 输入服务已断开");
+            if (inputServiceStatus != null) inputServiceStatus.setText("Shizuku 输入服务已断开，正在尝试重连…");
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (!isFinishing() && Shizuku.pingBinder()
+                        && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                    bindInputService();
+                }
+            }, 1500L);
         }
     };
 
