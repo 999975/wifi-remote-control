@@ -353,7 +353,16 @@ public class ScreenCaptureService extends Service {
                         ack.putInt(UDP_ACK);
                         listeningSocket.send(new DatagramPacket(
                                 ack.array(), ack.array().length, endpoint));
-                        Log.i(TAG, "UDP video endpoint registered: " + endpoint);
+                        // A viewer may have returned from the background while its
+                        // TCP/UDP session stayed alive. Start a fresh GOP immediately.
+                        long now = System.currentTimeMillis();
+                        if (now - lastUdpKeyFrameRequestMs >= 500L) {
+                            lastUdpKeyFrameRequestMs = now;
+                            sendQueue.clear();
+                            awaitingKeyFrame = true;
+                            requestSyncFrame();
+                        }
+                        Log.i(TAG, "UDP video endpoint registered; fresh key frame requested: " + endpoint);
                     } else if (type == UDP_NEED_KEY_FRAME
                             && endpoint.equals(udpClientAddress)) {
                         long now = System.currentTimeMillis();
