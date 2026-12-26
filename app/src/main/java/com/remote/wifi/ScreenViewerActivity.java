@@ -22,12 +22,21 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
 import java.nio.ByteBuffer;
 
 public class ScreenViewerActivity extends Activity implements SurfaceHolder.Callback {
     public static final String EXTRA_HOST = "stream_host";
     private static final int STREAM_PORT = ScreenCaptureService.STREAM_PORT;
     private static final int STREAM_MAGIC = 0x57524331;
+    private static final int UDP_MAGIC = 0x57525531;
+    private static final int UDP_HELLO = 1;
+    private static final int UDP_ACK = 2;
+    private static final int UDP_HEADER_BYTES = 24;
+    private static final int UDP_DATAGRAM_BYTES = 1200;
+    private static final int UDP_PORT = ScreenCaptureService.VIDEO_UDP_PORT;
 
     private SurfaceView surfaceView;
     private TextView status;
@@ -135,50 +144,14 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             decoder = videoDecoder;
             videoDecoder.configure(format, surface, null, 0);
             videoDecoder.start();
-            runOnUiThread(() -> status.setText("已连接 " + host + " · " + width + "×" + height));
+            boolean udpReady = tryStartUdp(host);
+            runOnUiThread(() -> status.setText("已连接 " + host + " · " + width + "×" + height
+                    + (udpReady ? " · UDP低延迟" : " · TCP兼容模式")));
 
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            while (running && !connection.isClosed()) {
-                int length;
-                try {
-                    length = input.readInt();
-                } catch (IOException disconnected) {
-                    break;
-                }
-                long ptsUs = input.readLong();
-                int flags = input.readInt();
-                if (length <= 0 || length > 4 * 1024 * 1024) {
-                    throw new IOException("视频数据包长度异常：" + length);
-                }
-                byte[] packet = new byte[length];
-                input.readFully(packet);
-
-                int inputIndex = -1;
-                long inputDeadline = android.os.SystemClock.elapsedRealtime() + 2000L;
-                while (running && inputIndex < 0
-                        && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
-                    inputIndex = videoDecoder.dequeueInputBuffer(10_000);
-                }
-                if (!running) break;
-                if (inputIndex < 0) {
-                    throw new IOException("解码器长时间没有可用输入缓冲区");
-                }
-                ByteBuffer inputBuffer = videoDecoder.getInputBuffer(inputIndex);
-                if (inputBuffer == null) continue;
-                inputBuffer.clear();
-                if (packet.length > inputBuffer.remaining()) {
-                    throw new IOException("视频帧超过解码缓冲区");
-                }
-                inputBuffer.put(packet);
-                videoDecoder.queueInputBuffer(inputIndex, 0, packet.length, ptsUs, flags);
-
-                int outputIndex = videoDecoder.dequeueOutputBuffer(info, 10_000);
-                while (outputIndex >= 0) {
-                    videoDecoder.releaseOutputBuffer(outputIndex, true);
-                    outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
-                }
-                // INFO_TRY_AGAIN_LATER and INFO_OUTPUT_FORMAT_CHANGED are
-                // normal decoder states; the next frame continues the loop.
+            if (udpReady) {
+                receiveUdpVideo(host, videoDecoder);
+            } else {
+                receiveTcpVideo(input, connection, videoDecoder);
             }
             runOnUiThread(() -> status.setText("屏幕画面连接已断开"));
         } catch (Exception error) {
@@ -193,6 +166,163 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 try { current.release(); } catch (Exception ignored) { }
             }
             socket = null;
+            DatagramSocket udp = activeUdpSocket;
+            activeUdpSocket = null;
+            if (udp != null) udp.close();
+        }
+    }
+
+
+    private boolean tryStartUdp(String host) {
+        try {
+            DatagramSocket udp = new DatagramSocket();
+            udp.setSoTimeout(1500);
+            udp.connect(InetAddress.getByName(host), UDP_PORT);
+            byte[] hello = ByteBuffer.allocate(8)
+                    .putInt(UDP_MAGIC).putInt(UDP_HELLO).array();
+            udp.send(new DatagramPacket(hello, hello.length));
+            byte[] ack = new byte[16];
+            DatagramPacket response = new DatagramPacket(ack, ack.length);
+            udp.receive(response);
+            if (response.getLength() < 8) {
+                udp.close();
+                return false;
+            }
+            ByteBuffer message = ByteBuffer.wrap(response.getData(),
+                    response.getOffset(), response.getLength());
+            boolean accepted = message.getInt() == UDP_MAGIC
+                    && message.getInt() == UDP_ACK;
+            if (!accepted) {
+                udp.close();
+                return false;
+            }
+            udp.setSoTimeout(1500);
+            activeUdpSocket = udp;
+            return true;
+        } catch (Exception unavailable) {
+            if (activeUdpSocket != null) {
+                activeUdpSocket.close();
+                activeUdpSocket = null;
+            }
+            return false;
+        }
+    }
+
+    private volatile DatagramSocket activeUdpSocket;
+
+    private void receiveUdpVideo(String host, MediaCodec videoDecoder) throws IOException {
+        DatagramSocket udp = activeUdpSocket;
+        if (udp == null) throw new IOException("UDP视频通道未建立");
+        byte[] buffer = new byte[UDP_DATAGRAM_BYTES];
+        int activeFrameId = Integer.MIN_VALUE;
+        int expectedFragments = 0;
+        byte[][] fragments = null;
+        int receivedFragments = 0;
+        int totalBytes = 0;
+        long ptsUs = 0L;
+        int flags = 0;
+        while (running && !udp.isClosed()) {
+            DatagramPacket datagram = new DatagramPacket(buffer, buffer.length);
+            try {
+                udp.receive(datagram);
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            if (datagram.getLength() < UDP_HEADER_BYTES) continue;
+            ByteBuffer header = ByteBuffer.wrap(
+                    datagram.getData(), datagram.getOffset(), datagram.getLength());
+            int magic = header.getInt();
+            int frameId = header.getInt();
+            long packetPts = header.getLong();
+            int packetFlags = header.getInt();
+            int fragmentCount = header.getShort() & 0xffff;
+            int fragmentIndex = header.getShort() & 0xffff;
+            int payloadLength = datagram.getLength() - UDP_HEADER_BYTES;
+            if (magic != UDP_MAGIC || fragmentCount <= 0 || fragmentCount > 4096
+                    || fragmentIndex >= fragmentCount || payloadLength <= 0) continue;
+            if (frameId != activeFrameId) {
+                activeFrameId = frameId;
+                expectedFragments = fragmentCount;
+                fragments = new byte[fragmentCount][];
+                receivedFragments = 0;
+                totalBytes = 0;
+                ptsUs = packetPts;
+                flags = packetFlags;
+            }
+            if (fragmentCount != expectedFragments || fragments[fragmentIndex] != null) continue;
+            byte[] part = new byte[payloadLength];
+            System.arraycopy(datagram.getData(), datagram.getOffset() + UDP_HEADER_BYTES,
+                    part, 0, payloadLength);
+            fragments[fragmentIndex] = part;
+            receivedFragments++;
+            totalBytes += payloadLength;
+            if (totalBytes > 4 * 1024 * 1024) {
+                fragments = null;
+                activeFrameId = Integer.MIN_VALUE;
+                continue;
+            }
+            if (receivedFragments == expectedFragments) {
+                byte[] frame = new byte[totalBytes];
+                int offset = 0;
+                for (int i = 0; i < expectedFragments; i++) {
+                    byte[] partBytes = fragments[i];
+                    if (partBytes == null) {
+                        offset = -1;
+                        break;
+                    }
+                    System.arraycopy(partBytes, 0, frame, offset, partBytes.length);
+                    offset += partBytes.length;
+                }
+                fragments = null;
+                activeFrameId = Integer.MIN_VALUE;
+                if (offset == totalBytes) decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
+            }
+        }
+    }
+
+    private void receiveTcpVideo(DataInputStream input, Socket connection,
+            MediaCodec videoDecoder) throws IOException {
+        while (running && !connection.isClosed()) {
+            int length;
+            try {
+                length = input.readInt();
+            } catch (IOException disconnected) {
+                break;
+            }
+            long ptsUs = input.readLong();
+            int flags = input.readInt();
+            if (length <= 0 || length > 4 * 1024 * 1024) {
+                throw new IOException("视频数据包长度异常：" + length);
+            }
+            byte[] packet = new byte[length];
+            input.readFully(packet);
+            decodeVideoPacket(videoDecoder, packet, ptsUs, flags);
+        }
+    }
+
+    private void decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
+            long ptsUs, int flags) throws IOException {
+        int inputIndex = -1;
+        long inputDeadline = android.os.SystemClock.elapsedRealtime() + 1000L;
+        while (running && inputIndex < 0
+                && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
+            inputIndex = videoDecoder.dequeueInputBuffer(5_000);
+        }
+        if (!running) return;
+        if (inputIndex < 0) throw new IOException("解码器输入缓冲区繁忙");
+        ByteBuffer inputBuffer = videoDecoder.getInputBuffer(inputIndex);
+        if (inputBuffer == null) return;
+        inputBuffer.clear();
+        if (packet.length > inputBuffer.remaining()) {
+            throw new IOException("视频帧超过解码缓冲区");
+        }
+        inputBuffer.put(packet);
+        videoDecoder.queueInputBuffer(inputIndex, 0, packet.length, ptsUs, flags);
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        int outputIndex = videoDecoder.dequeueOutputBuffer(info, 5_000);
+        while (outputIndex >= 0) {
+            videoDecoder.releaseOutputBuffer(outputIndex, true);
+            outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
         }
     }
 
@@ -287,6 +417,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
     private void stopViewer() {
         running = false;
+        DatagramSocket udp = activeUdpSocket;
+        activeUdpSocket = null;
+        if (udp != null) udp.close();
         Socket current = socket;
         if (current != null) {
             try { current.close(); } catch (IOException ignored) { }
