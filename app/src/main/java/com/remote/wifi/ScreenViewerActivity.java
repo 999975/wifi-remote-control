@@ -238,7 +238,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 try { sessionDecoder.stop(); } catch (Exception ignored) { }
                 try { sessionDecoder.release(); } catch (Exception ignored) { }
             }
-            if (socket == connection || socket == null || socket.isClosed()) socket = null;
+            if (socket == null || socket.isClosed() || generation == sessionGeneration) socket = null;
             DatagramSocket udp = activeUdpSocket;
             if (udp != null && (generation == sessionGeneration || udp.isClosed())) {
                 activeUdpSocket = null;
