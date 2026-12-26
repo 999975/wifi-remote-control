@@ -164,6 +164,18 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     }
 
     private void receiveVideo(String host, Surface surface, int generation) {
+        while (running && generation == sessionGeneration) {
+            receiveVideoOnce(host, surface, generation);
+            if (!running || generation != sessionGeneration) break;
+            runOnUiThread(() -> {
+                if (generation == sessionGeneration) status.setText("连接中断，正在自动重连…");
+            });
+            try { Thread.sleep(1500L); }
+            catch (InterruptedException stop) { Thread.currentThread().interrupt(); break; }
+        }
+    }
+
+    private void receiveVideoOnce(String host, Surface surface, int generation) {
         MediaCodec sessionDecoder = null;
         try (Socket connection = new Socket()) {
             socket = connection;
@@ -221,13 +233,12 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                         "画面连接中断：" + (error.getMessage() == null ? "请检查网络和共享状态" : error.getMessage()));
             });
         } finally {
-            if (generation == sessionGeneration) running = false;
             if (decoder == sessionDecoder) decoder = null;
             if (sessionDecoder != null) {
                 try { sessionDecoder.stop(); } catch (Exception ignored) { }
                 try { sessionDecoder.release(); } catch (Exception ignored) { }
             }
-            if (socket == null || socket.isClosed() || generation == sessionGeneration) socket = null;
+            if (socket == connection || socket == null || socket.isClosed()) socket = null;
             DatagramSocket udp = activeUdpSocket;
             if (udp != null && (generation == sessionGeneration || udp.isClosed())) {
                 activeUdpSocket = null;
@@ -533,24 +544,35 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         controlWorker.execute(() -> {
             String message;
             try {
-                if (controlSocket == null || controlSocket.isClosed()
-                        || controlCommandCount >= 90) {
-                    closeControlConnection();
-                    Socket connection = new Socket();
-                    connection.setTcpNoDelay(true);
-                    connection.connect(new InetSocketAddress(host, 38472), 1200);
-                    connection.setSoTimeout(1800);
-                    controlSocket = connection;
-                    controlOutput = new PrintWriter(new OutputStreamWriter(
-                            connection.getOutputStream(), StandardCharsets.UTF_8), true);
-                    controlInput = new java.io.BufferedReader(new java.io.InputStreamReader(
-                            connection.getInputStream(), StandardCharsets.UTF_8));
-                    controlCommandCount = 0;
+                String response = null;
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        if (controlSocket == null || controlSocket.isClosed()
+                                || controlSocket.isInputShutdown() || controlSocket.isOutputShutdown()
+                                || controlCommandCount >= 90) {
+                            closeControlConnection();
+                            Socket connection = new Socket();
+                            connection.setTcpNoDelay(true);
+                            connection.connect(new InetSocketAddress(host, 38472), 1800);
+                            connection.setSoTimeout(2500);
+                            controlSocket = connection;
+                            controlOutput = new PrintWriter(new OutputStreamWriter(
+                                    connection.getOutputStream(), StandardCharsets.UTF_8), true);
+                            controlInput = new java.io.BufferedReader(new java.io.InputStreamReader(
+                                    connection.getInputStream(), StandardCharsets.UTF_8));
+                            controlCommandCount = 0;
+                        }
+                        controlOutput.println(command);
+                        if (controlOutput.checkError()) throw new IOException("控制指令发送失败");
+                        response = controlInput.readLine();
+                        if (response == null) throw new IOException("控制连接已断开");
+                        controlCommandCount++;
+                        break;
+                    } catch (IOException reconnect) {
+                        closeControlConnection();
+                        if (attempt == 1) throw reconnect;
+                    }
                 }
-                controlOutput.println(command);
-                if (controlOutput.checkError()) throw new IOException("控制指令发送失败");
-                String response = controlInput.readLine();
-                controlCommandCount++;
                 if (response != null && "WRC1|RESULT|OK".equals(response)) {
                     message = "触控指令已执行";
                 } else if (response != null && response.startsWith("WRC1|RESULT|REJECTED|")) {
