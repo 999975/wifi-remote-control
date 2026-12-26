@@ -50,6 +50,7 @@ public class ScreenCaptureService extends Service {
     private volatile DataOutputStream clientOutput;
     private volatile byte[] codecConfig;
     private volatile boolean running;
+    private volatile boolean stopping;
     private int videoWidth;
     private int videoHeight;
     private long encodedFrames;
@@ -78,6 +79,7 @@ public class ScreenCaptureService extends Service {
             if (projection == null) throw new IllegalStateException("系统未返回屏幕采集授权");
             projection.registerCallback(new MediaProjection.Callback() {
                 @Override public void onStop() {
+                    projection = null;
                     stopCapture();
                     stopSelf();
                 }
@@ -177,6 +179,7 @@ public class ScreenCaptureService extends Service {
                     accepted.setTcpNoDelay(true);
                     accepted.setSendBufferSize(256 * 1024);
                     Socket previous = clientSocket;
+                    clientOutput = null;
                     if (previous != null) {
                         try { previous.close(); } catch (IOException ignored) { }
                     }
@@ -288,6 +291,8 @@ public class ScreenCaptureService extends Service {
     }
 
     private void stopCapture() {
+        if (stopping) return;
+        stopping = true;
         running = false;
         Socket client = clientSocket;
         clientSocket = null;
@@ -311,9 +316,10 @@ public class ScreenCaptureService extends Service {
             try { encoderSurface.release(); } catch (Exception ignored) { }
             encoderSurface = null;
         }
-        if (projection != null) {
-            try { projection.stop(); } catch (Exception ignored) { }
-            projection = null;
+        MediaProjection oldProjection = projection;
+        projection = null;
+        if (oldProjection != null) {
+            try { oldProjection.stop(); } catch (Exception ignored) { }
         }
         stopForeground(true);
     }
