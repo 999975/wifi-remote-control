@@ -34,6 +34,7 @@ public class ScreenCaptureService extends Service {
     public static final String ACTION_STOP = "com.remote.wifi.action.STOP_CAPTURE";
     public static final String EXTRA_RESULT_CODE = "projection_result_code";
     public static final String EXTRA_RESULT_DATA = "projection_result_data";
+    public static final String EXTRA_BIT_RATE_BPS = "screen_bit_rate_bps";
 
     public static final int STREAM_PORT = 38473;
     private static final String TAG = "WRC.ScreenCapture";
@@ -55,6 +56,7 @@ public class ScreenCaptureService extends Service {
     private int videoWidth;
     private int videoHeight;
     private long encodedFrames;
+    private int bitRateBps = 2_000_000;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -71,6 +73,9 @@ public class ScreenCaptureService extends Service {
             return START_NOT_STICKY;
         }
 
+        bitRateBps = intent.getIntExtra(EXTRA_BIT_RATE_BPS, 2_000_000);
+        // Keep the encoder setting within a practical range even if an unexpected intent is sent.
+        bitRateBps = Math.max(500_000, Math.min(8_000_000, bitRateBps));
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent resultData = getResultData(intent);
         if (resultData == null) {
@@ -99,7 +104,7 @@ public class ScreenCaptureService extends Service {
             }, null);
             startCapture();
             Log.i(TAG, "H.264 capture started at " + videoWidth + "x" + videoHeight
-                    + ", TCP port " + STREAM_PORT);
+                    + ", bitrate=" + (bitRateBps / 1_000_000.0) + " Mbps, TCP port " + STREAM_PORT);
         } catch (Exception error) {
             Log.e(TAG, "Unable to start screen capture", error);
             stopCapture();
@@ -159,7 +164,7 @@ public class ScreenCaptureService extends Service {
                 MediaFormat.MIMETYPE_VIDEO_AVC, videoWidth, videoHeight);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfoCompat.COLOR_FORMAT_SURFACE);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitRateBps);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         // Ask the encoder to prioritize real-time interaction over power saving.
