@@ -27,7 +27,10 @@ public final class RemoteAccessibilityService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
     @Override public void onDestroy() {
-        if (instance == this) instance = null;
+        if (instance == this) {
+            instance = null;
+            activeTouchStroke = null;
+        }
         super.onDestroy();
     }
     public static boolean isConnected() { return instance != null; }
@@ -119,13 +122,12 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         if (point == null) return "无法读取屏幕尺寸";
         Path path = new Path();
         path.moveTo(point[0], point[1]);
-        path.lineTo(point[0] + 0.1f, point[1]);
         GestureDescription.StrokeDescription stroke =
                 new GestureDescription.StrokeDescription(path, 0L, 8L, true);
         String result = dispatchTouchStroke(service, stroke);
         if ("执行成功".equals(result)) {
             activeTouchStroke = stroke;
-            activeTouchX = point[0] + 0.1f;
+            activeTouchX = point[0];
             activeTouchY = point[1];
         } else {
             activeTouchStroke = null;
