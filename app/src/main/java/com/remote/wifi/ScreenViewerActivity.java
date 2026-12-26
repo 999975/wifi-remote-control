@@ -1,0 +1,161 @@
+package com.remote.wifi;
+
+import android.app.Activity;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
+import android.os.Bundle;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.widget.TextView;
+import android.widget.LinearLayout;
+
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+
+public class ScreenViewerActivity extends Activity implements SurfaceHolder.Callback {
+    public static final String EXTRA_HOST = "stream_host";
+    private static final int STREAM_PORT = ScreenCaptureService.STREAM_PORT;
+    private static final int STREAM_MAGIC = 0x57524331;
+
+    private SurfaceView surfaceView;
+    private TextView status;
+    private volatile boolean running;
+    private volatile Socket socket;
+    private volatile MediaCodec decoder;
+    private Thread receiveThread;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        status = new TextView(this);
+        status.setText("等待屏幕画面连接…");
+        status.setPadding(16, 16, 16, 16);
+        layout.addView(status, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        surfaceView = new SurfaceView(this);
+        layout.addView(surfaceView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(layout);
+        surfaceView.getHolder().addCallback(this);
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        String host = getIntent().getStringExtra(EXTRA_HOST);
+        if (host == null || host.trim().isEmpty()) {
+            status.setText("没有提供被控设备 IP");
+            return;
+        }
+        running = true;
+        receiveThread = new Thread(() -> receiveVideo(host, holder.getSurface()),
+                "wrc-video-receiver");
+        receiveThread.start();
+    }
+
+    private void receiveVideo(String host, Surface surface) {
+        try (Socket connection = new Socket()) {
+            socket = connection;
+            connection.setTcpNoDelay(true);
+            connection.setReceiveBufferSize(512 * 1024);
+            connection.connect(new InetSocketAddress(host, STREAM_PORT), 5000);
+            DataInputStream input = new DataInputStream(
+                    new BufferedInputStream(connection.getInputStream(), 128 * 1024));
+            int magic = input.readInt();
+            int width = input.readInt();
+            int height = input.readInt();
+            if (magic != STREAM_MAGIC || width < 2 || height < 2
+                    || width > 4096 || height > 4096) {
+                throw new IOException("视频流格式不正确");
+            }
+
+            MediaFormat format = MediaFormat.createVideoFormat(
+                    MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
+            MediaCodec videoDecoder = MediaCodec.createDecoderByType(
+                    MediaFormat.MIMETYPE_VIDEO_AVC);
+            decoder = videoDecoder;
+            videoDecoder.configure(format, surface, null, 0);
+            videoDecoder.start();
+            runOnUiThread(() -> status.setText("已连接 " + host + " · " + width + "×" + height));
+
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            while (running && !connection.isClosed()) {
+                int length;
+                try {
+                    length = input.readInt();
+                } catch (IOException disconnected) {
+                    break;
+                }
+                long ptsUs = input.readLong();
+                int flags = input.readInt();
+                if (length <= 0 || length > 4 * 1024 * 1024) {
+                    throw new IOException("视频数据包长度异常：" + length);
+                }
+                byte[] packet = new byte[length];
+                input.readFully(packet);
+
+                int inputIndex;
+                do {
+                    inputIndex = videoDecoder.dequeueInputBuffer(10_000);
+                } while (running && inputIndex < 0);
+                if (!running) break;
+                ByteBuffer inputBuffer = videoDecoder.getInputBuffer(inputIndex);
+                if (inputBuffer == null) continue;
+                inputBuffer.clear();
+                if (packet.length > inputBuffer.remaining()) {
+                    throw new IOException("视频帧超过解码缓冲区");
+                }
+                inputBuffer.put(packet);
+                videoDecoder.queueInputBuffer(inputIndex, 0, packet.length, ptsUs, flags);
+
+                int outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
+                while (outputIndex >= 0) {
+                    videoDecoder.releaseOutputBuffer(outputIndex, true);
+                    outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
+                }
+            }
+            runOnUiThread(() -> status.setText("屏幕画面连接已断开"));
+        } catch (Exception error) {
+            if (running) runOnUiThread(() -> status.setText(
+                    "画面连接失败：" + error.getMessage()));
+        } finally {
+            running = false;
+            MediaCodec current = decoder;
+            decoder = null;
+            if (current != null) {
+                try { current.stop(); } catch (Exception ignored) { }
+                try { current.release(); } catch (Exception ignored) { }
+            }
+            socket = null;
+        }
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        stopViewer();
+    }
+
+    private void stopViewer() {
+        running = false;
+        Socket current = socket;
+        if (current != null) {
+            try { current.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopViewer();
+        super.onDestroy();
+    }
+}
