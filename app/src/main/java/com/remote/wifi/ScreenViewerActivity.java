@@ -309,6 +309,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         if (udp == null) throw new IOException("低延迟传输通道未建立");
         byte[] buffer = new byte[UDP_DATAGRAM_BYTES];
         DatagramPacket incoming = new DatagramPacket(buffer, buffer.length);
+        ByteBuffer header = ByteBuffer.wrap(buffer);
+        byte[] keyFrameRequestBytes = ByteBuffer.allocate(8)
+                .putInt(UDP_MAGIC).putInt(UDP_NEED_KEY_FRAME).array();
+        DatagramPacket keyFrameRequestPacket =
+                new DatagramPacket(keyFrameRequestBytes, keyFrameRequestBytes.length);
         int activeFrameId = Integer.MIN_VALUE;
         int highestSeenFrameId = Integer.MIN_VALUE;
         boolean needKeyFrame = true;
@@ -331,8 +336,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             }
             DatagramPacket datagram = incoming;
             if (datagram.getLength() < UDP_HEADER_BYTES) continue;
-            ByteBuffer header = ByteBuffer.wrap(
-                    datagram.getData(), datagram.getOffset(), datagram.getLength());
+            header.clear();
+            header.position(datagram.getOffset());
+            header.limit(datagram.getOffset() + datagram.getLength());
             int magic = header.getInt();
             int frameId = header.getInt();
             long packetPts = header.getLong();
@@ -361,10 +367,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     statsLossEvents++;
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (now - lastKeyFrameRequestMs >= 500L) {
-                        byte[] request = ByteBuffer.allocate(8)
-                                .putInt(UDP_MAGIC).putInt(UDP_NEED_KEY_FRAME).array();
                         try {
-                            udp.send(new DatagramPacket(request, request.length));
+                            udp.send(keyFrameRequestPacket);
                             lastKeyFrameRequestMs = now;
                         } catch (IOException ignored) { }
                     }
@@ -391,10 +395,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 needKeyFrame = true;
                 long now = android.os.SystemClock.elapsedRealtime();
                 if (now - lastKeyFrameRequestMs >= 500L) {
-                    byte[] request = ByteBuffer.allocate(8)
-                            .putInt(UDP_MAGIC).putInt(UDP_NEED_KEY_FRAME).array();
                     try {
-                        udp.send(new DatagramPacket(request, request.length));
+                        udp.send(keyFrameRequestPacket);
                         lastKeyFrameRequestMs = now;
                     } catch (IOException ignored) { }
                 }
