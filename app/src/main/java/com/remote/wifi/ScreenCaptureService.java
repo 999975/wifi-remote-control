@@ -534,11 +534,17 @@ public class ScreenCaptureService extends Service {
             Log.w(TAG, "Skipping oversized UDP video frame: " + packet.data.length);
             return;
         }
+
+        // Reuse one datagram buffer for every fragment of this access unit.
+        // DatagramSocket.send() consumes the current bytes before the buffer is reused.
+        byte[] bytes = new byte[UDP_DATAGRAM_BYTES];
+        ByteBuffer datagram = ByteBuffer.wrap(bytes);
+        DatagramPacket outgoing = new DatagramPacket(bytes, bytes.length, endpoint);
         int frameId = ++nextUdpFrameId;
         for (int index = 0; index < total; index++) {
             int offset = index * payloadBytes;
             int count = Math.min(payloadBytes, packet.data.length - offset);
-            ByteBuffer datagram = ByteBuffer.allocate(UDP_HEADER_BYTES + count);
+            datagram.clear();
             datagram.putInt(UDP_MAGIC);
             datagram.putInt(frameId);
             datagram.putLong(packet.presentationTimeUs);
@@ -546,8 +552,8 @@ public class ScreenCaptureService extends Service {
             datagram.putShort((short) total);
             datagram.putShort((short) index);
             datagram.put(packet.data, offset, count);
-            byte[] bytes = datagram.array();
-            udp.send(new DatagramPacket(bytes, bytes.length, endpoint));
+            outgoing.setData(bytes, 0, UDP_HEADER_BYTES + count);
+            udp.send(outgoing);
         }
     }
 
