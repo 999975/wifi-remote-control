@@ -232,7 +232,22 @@ public final class LanDiscoveryService {
                         line = input.readLine();
                         continue;
                     }
-                    if (parts.length == 4 && "WRC1".equals(parts[0]) && "TAP".equals(parts[1])) {
+                    if (parts.length == 5 && "WRC1".equals(parts[0])
+                            && "TOUCH".equals(parts[1])) {
+                        int x = parseInt(parts[3]), y = parseInt(parts[4]);
+                        if ("DOWN".equals(parts[2])) {
+                            result = RemoteAccessibilityService.touchDown(x, y);
+                        } else if ("MOVE".equals(parts[2])) {
+                            result = RemoteAccessibilityService.touchMove(x, y);
+                        } else if ("UP".equals(parts[2])) {
+                            result = RemoteAccessibilityService.touchUp(x, y);
+                        } else if ("CANCEL".equals(parts[2])) {
+                            result = RemoteAccessibilityService.touchCancel(x, y);
+                        } else {
+                            result = "实时触摸动作参数无效";
+                        }
+                        if (result == null) result = "无障碍服务已断开，请重新开启无障碍服务";
+                    } else if (parts.length == 4 && "WRC1".equals(parts[0]) && "TAP".equals(parts[1])) {
                         int x = parseInt(parts[2]), y = parseInt(parts[3]);
                         result = RemoteAccessibilityService.tap(x, y);
                         if (result == null) result = "无障碍服务已断开，请重新开启无障碍服务";
