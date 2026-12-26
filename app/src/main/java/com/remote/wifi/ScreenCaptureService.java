@@ -337,7 +337,7 @@ public class ScreenCaptureService extends Service {
             disconnectVideoClient(socket, "unpaired access disabled");
             return;
         }
-        if (!sendQueue.offer(new EncodedPacket(packet, ptsUs, flags))) {
+        if (!sendQueue.offer(new EncodedPacket(socket, packet, ptsUs, flags))) {
             // A full queue means the viewer cannot keep up. Drop that connection so
             // encoding remains real-time rather than sending increasingly stale frames.
             Log.w(TAG, "Video send queue full; disconnecting slow viewer");
@@ -356,7 +356,9 @@ public class ScreenCaptureService extends Service {
                     sendingSocket = clientSocket;
                     output = clientOutput;
                 }
-                if (sendingSocket == null || sendingSocket.isClosed() || output == null) continue;
+                // A packet captured for an earlier viewer must never leak into a new session.
+                if (sendingSocket == null || sendingSocket != packet.session
+                        || sendingSocket.isClosed() || output == null) continue;
                 if (!isUnpairedAccessEnabled()) {
                     disconnectVideoClient(sendingSocket, "unpaired access disabled");
                     continue;
@@ -395,11 +397,13 @@ public class ScreenCaptureService extends Service {
     }
 
     private static final class EncodedPacket {
+        final Socket session;
         final byte[] data;
         final long presentationTimeUs;
         final int flags;
 
-        EncodedPacket(byte[] data, long presentationTimeUs, int flags) {
+        EncodedPacket(Socket session, byte[] data, long presentationTimeUs, int flags) {
+            this.session = session;
             this.data = data;
             this.presentationTimeUs = presentationTimeUs;
             this.flags = flags;
