@@ -3,11 +3,20 @@ package com.remote.wifi;
 import android.os.RemoteException;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.IOException;
 
 public final class RemoteInputUserService extends IRemoteInputService.Stub {
     private volatile int[] cachedScreenSize;
     private volatile long cachedScreenSizeAt;
+    // Keep one Shizuku-authorized shell alive so every tap/swipe does not pay
+    // the cost of starting a new /system/bin/input process.
+    private Process inputShell;
+    private BufferedWriter shellInput;
+    private BufferedReader shellOutput;
+    private int shellCommandId;
 
     public RemoteInputUserService() {
     }
@@ -104,29 +113,65 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
         return value >= 0 && value <= 10000;
     }
 
-    private String execute(String... args) {
+    private synchronized String execute(String... args) {
         try {
-            String[] command = new String[args.length + 1];
-            command[0] = "/system/bin/input";
-            System.arraycopy(args, 0, command, 1, args.length);
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            StringBuilder output = new StringBuilder();
-            try (BufferedReader reader =
-                         new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (output.length() < 400) output.append(line);
+            ensureInputShell();
+            int commandId = ++shellCommandId;
+            String marker = "__WRC_DONE_" + commandId + "__:";
+            StringBuilder command = new StringBuilder("/system/bin/input");
+            for (String arg : args) {
+                // All arguments are fixed operation names or validated integers.
+                if (!arg.matches("[a-z]+|[0-9]+")) {
+                    throw new IOException("无效的输入参数");
                 }
+                command.append(' ').append(arg);
             }
-            int exit = process.waitFor();
-            return exit == 0 ? "执行成功" :
-                    "操作执行失败（UID " + android.os.Process.myUid() + "，退出码 " + exit + "）：" +
-                    (output.length() == 0 ? "系统未提供错误信息" : output.toString());
+            shellInput.write(command.toString());
+            shellInput.write("; echo " + marker + "$?");
+            shellInput.newLine();
+            shellInput.flush();
+
+            StringBuilder output = new StringBuilder();
+            String line;
+            while ((line = shellOutput.readLine()) != null) {
+                if (line.startsWith(marker)) {
+                    return "0".equals(line.substring(marker.length()).trim())
+                            ? "执行成功"
+                            : "操作执行失败（UID " + android.os.Process.myUid()
+                                    + "，退出码 " + line.substring(marker.length()).trim() + "）";
+                }
+                if (output.length() < 400) output.append(line);
+            }
+            throw new IOException("输入服务 Shell 已断开"
+                    + (output.length() == 0 ? "" : "：" + output));
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
+            closeInputShell();
             return "操作已中断";
         } catch (Exception error) {
+            closeInputShell();
             return "操作执行失败（UID " + android.os.Process.myUid() + "）：" + error.getMessage();
         }
+    }
+
+    private void ensureInputShell() throws IOException {
+        if (inputShell != null && inputShell.isAlive()
+                && shellInput != null && shellOutput != null) return;
+        closeInputShell();
+        inputShell = new ProcessBuilder("/system/bin/sh").redirectErrorStream(true).start();
+        shellInput = new BufferedWriter(new OutputStreamWriter(
+                inputShell.getOutputStream(), java.nio.charset.StandardCharsets.UTF_8));
+        shellOutput = new BufferedReader(new InputStreamReader(
+                inputShell.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+        shellCommandId = 0;
+    }
+
+    private void closeInputShell() {
+        try { if (shellInput != null) shellInput.close(); } catch (Exception ignored) { }
+        try { if (shellOutput != null) shellOutput.close(); } catch (Exception ignored) { }
+        if (inputShell != null) inputShell.destroy();
+        inputShell = null;
+        shellInput = null;
+        shellOutput = null;
     }
 }
