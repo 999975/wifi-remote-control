@@ -40,6 +40,7 @@ public final class LanDiscoveryService {
     private volatile boolean running;
     private volatile boolean allowUnpairedControl;
     private volatile IRemoteInputService remoteInputService;
+    private volatile boolean shizukuTouchEnabled;
     private DatagramSocket discoverySocket;
     private ServerSocket serverSocket;
 
@@ -63,6 +64,7 @@ public final class LanDiscoveryService {
     }
 
     public void setRemoteInputService(IRemoteInputService service) { remoteInputService = service; }
+    public void setShizukuTouchEnabled(boolean enabled) { shizukuTouchEnabled = enabled; }
 
     public synchronized void start() {
         if (running) return;
@@ -203,9 +205,9 @@ public final class LanDiscoveryService {
                 return;
             }
             boolean accessibilityDumpRequested = "WRC1|DUMP_NODES".equals(line);
-            // All remote input is executed by AccessibilityService. Shizuku is not
-            // used as a fallback, so behavior and permissions remain consistent.
-            if (!RemoteAccessibilityService.isConnected()) {
+            boolean initialShizukuTouch = Build.VERSION.SDK_INT < 26 && shizukuTouchEnabled
+                    && remoteInputService != null && line.startsWith("WRC1|TOUCH|");
+            if (!RemoteAccessibilityService.isConnected() && !initialShizukuTouch) {
                 if (accessibilityDumpRequested) {
                     output.println("WRC1|NODES_ERROR|ACCESSIBILITY_OFFLINE");
                 } else {
@@ -213,6 +215,8 @@ public final class LanDiscoveryService {
                 }
                 return;
             }
+            int touchStartX = -1, touchStartY = -1, touchLastX = -1, touchLastY = -1;
+            long touchStartedAt = 0L;
             int commands = 0;
             do {
                 String[] parts = line.split("\\|");
@@ -235,13 +239,52 @@ public final class LanDiscoveryService {
                     if (parts.length == 5 && "WRC1".equals(parts[0])
                             && "TOUCH".equals(parts[1])) {
                         int x = parseInt(parts[3]), y = parseInt(parts[4]);
-                        if ("DOWN".equals(parts[2])) {
+                        String action = parts[2];
+                        boolean useRawShizuku = Build.VERSION.SDK_INT < 26
+                                && shizukuTouchEnabled && remoteInputService != null;
+                        if (useRawShizuku) {
+                            if ("DOWN".equals(action)) result = remoteInputService.touchDown(x, y);
+                            else if ("MOVE".equals(action)) result = remoteInputService.touchMove(x, y);
+                            else if ("UP".equals(action)) result = remoteInputService.touchUp(x, y);
+                            else if ("CANCEL".equals(action)) result = remoteInputService.touchCancel(x, y);
+                            else result = "实时触摸动作参数无效";
+                        } else if (Build.VERSION.SDK_INT < 26) {
+                            // Android 7.0 fallback: collect the pointer path and dispatch one
+                            // complete AccessibilityService gesture on UP, preserving legacy behavior.
+                            if ("DOWN".equals(action)) {
+                                touchStartX = touchLastX = x;
+                                touchStartY = touchLastY = y;
+                                touchStartedAt = android.os.SystemClock.elapsedRealtime();
+                                result = "执行成功";
+                            } else if ("MOVE".equals(action) && touchStartX >= 0) {
+                                touchLastX = x; touchLastY = y;
+                                result = "执行成功";
+                            } else if (("UP".equals(action) || "CANCEL".equals(action))
+                                    && touchStartX >= 0) {
+                                if ("CANCEL".equals(action)) {
+                                    result = "执行成功";
+                                } else {
+                                    long duration = Math.max(50L, Math.min(2000L,
+                                            android.os.SystemClock.elapsedRealtime() - touchStartedAt));
+                                    if (Math.hypot(x - touchStartX, y - touchStartY) < 80.0) {
+                                        result = RemoteAccessibilityService.tap(x, y);
+                                    } else {
+                                        result = RemoteAccessibilityService.swipe(touchStartX, touchStartY,
+                                                x, y, (int) duration);
+                                    }
+                                    if (result == null) result = "无障碍服务已断开，请重新开启无障碍服务";
+                                }
+                                touchStartX = touchStartY = -1;
+                            } else {
+                                result = "当前没有开始的触摸";
+                            }
+                        } else if ("DOWN".equals(action)) {
                             result = RemoteAccessibilityService.touchDown(x, y);
-                        } else if ("MOVE".equals(parts[2])) {
+                        } else if ("MOVE".equals(action)) {
                             result = RemoteAccessibilityService.touchMove(x, y);
-                        } else if ("UP".equals(parts[2])) {
+                        } else if ("UP".equals(action)) {
                             result = RemoteAccessibilityService.touchUp(x, y);
-                        } else if ("CANCEL".equals(parts[2])) {
+                        } else if ("CANCEL".equals(action)) {
                             result = RemoteAccessibilityService.touchCancel(x, y);
                         } else {
                             result = "实时触摸动作参数无效";
