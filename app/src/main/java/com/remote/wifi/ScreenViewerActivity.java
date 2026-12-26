@@ -174,38 +174,38 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
 
     private boolean tryStartUdp(String host) {
+        DatagramSocket udp = null;
         try {
-            DatagramSocket udp = new DatagramSocket();
-            udp.setSoTimeout(1500);
+            udp = new DatagramSocket();
+            udp.setSoTimeout(700);
             udp.connect(InetAddress.getByName(host), UDP_PORT);
             byte[] hello = ByteBuffer.allocate(8)
                     .putInt(UDP_MAGIC).putInt(UDP_HELLO).array();
-            udp.send(new DatagramPacket(hello, hello.length));
             byte[] ack = new byte[16];
-            DatagramPacket response = new DatagramPacket(ack, ack.length);
-            udp.receive(response);
-            if (response.getLength() < 8) {
-                udp.close();
-                return false;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                udp.send(new DatagramPacket(hello, hello.length));
+                try {
+                    DatagramPacket response = new DatagramPacket(ack, ack.length);
+                    udp.receive(response);
+                    if (response.getLength() >= 8) {
+                        ByteBuffer message = ByteBuffer.wrap(response.getData(),
+                                response.getOffset(), response.getLength());
+                        if (message.getInt() == UDP_MAGIC && message.getInt() == UDP_ACK) {
+                            udp.setSoTimeout(1500);
+                            activeUdpSocket = udp;
+                            return true;
+                        }
+                    }
+                } catch (java.net.SocketTimeoutException retry) {
+                    // Retry the small UDP registration message before falling back to TCP.
+                }
             }
-            ByteBuffer message = ByteBuffer.wrap(response.getData(),
-                    response.getOffset(), response.getLength());
-            boolean accepted = message.getInt() == UDP_MAGIC
-                    && message.getInt() == UDP_ACK;
-            if (!accepted) {
-                udp.close();
-                return false;
-            }
-            udp.setSoTimeout(1500);
-            activeUdpSocket = udp;
-            return true;
         } catch (Exception unavailable) {
-            if (activeUdpSocket != null) {
-                activeUdpSocket.close();
-                activeUdpSocket = null;
-            }
-            return false;
+            // Older builds and networks that block UDP continue over the TCP stream.
         }
+        if (udp != null) udp.close();
+        activeUdpSocket = null;
+        return false;
     }
 
     private volatile DatagramSocket activeUdpSocket;
@@ -215,6 +215,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         if (udp == null) throw new IOException("UDP视频通道未建立");
         byte[] buffer = new byte[UDP_DATAGRAM_BYTES];
         int activeFrameId = Integer.MIN_VALUE;
+        int highestSeenFrameId = Integer.MIN_VALUE;
+        boolean needKeyFrame = true;
         int expectedFragments = 0;
         byte[][] fragments = null;
         int receivedFragments = 0;
@@ -241,6 +243,13 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             if (magic != UDP_MAGIC || fragmentCount <= 0 || fragmentCount > 4096
                     || fragmentIndex >= fragmentCount || payloadLength <= 0) continue;
             if (frameId != activeFrameId) {
+                if (highestSeenFrameId != Integer.MIN_VALUE
+                        && frameId - highestSeenFrameId <= 0) continue;
+                if (fragments != null && receivedFragments > 0
+                        && receivedFragments < expectedFragments) {
+                    needKeyFrame = true;
+                }
+                highestSeenFrameId = frameId;
                 activeFrameId = frameId;
                 expectedFragments = fragmentCount;
                 fragments = new byte[fragmentCount][];
@@ -275,7 +284,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 }
                 fragments = null;
                 activeFrameId = Integer.MIN_VALUE;
-                if (offset == totalBytes) decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
+                if (offset == totalBytes) {
+                    boolean keyFrame = (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                    if (keyFrame) needKeyFrame = false;
+                    if (!needKeyFrame) decodeVideoPacket(videoDecoder, frame, ptsUs, flags);
+                }
             }
         }
     }
