@@ -40,6 +40,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private static final int UDP_PORT = ScreenCaptureService.VIDEO_UDP_PORT;
 
     private SurfaceView surfaceView;
+    private android.widget.FrameLayout viewerRoot;
+    private int lastFitRootWidth;
+    private int lastFitRootHeight;
+    private int lastFitVideoWidth;
+    private int lastFitVideoHeight;
     private TextView status;
     private TextView controlStatus;
     private final ExecutorService controlWorker = Executors.newSingleThreadExecutor();
@@ -74,13 +79,18 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         enterImmersiveMode();
 
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        viewerRoot = root;
         root.setBackgroundColor(android.graphics.Color.BLACK);
 
         surfaceView = new SurfaceView(this);
         surfaceView.setOnTouchListener((view, event) -> handleTouch(event));
-        root.addView(surfaceView, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        android.widget.FrameLayout.LayoutParams videoParams =
+                new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.view.Gravity.CENTER);
+        root.addView(surfaceView, videoParams);
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> fitSurfaceToVideo());
 
         LinearLayout topPanel = new LinearLayout(this);
         topPanel.setOrientation(LinearLayout.VERTICAL);
@@ -180,6 +190,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
             videoWidth = width;
             videoHeight = height;
+            runOnUiThread(() -> fitSurfaceToVideo());
             MediaFormat format = MediaFormat.createVideoFormat(
                     MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
             format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
@@ -433,6 +444,38 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             videoDecoder.releaseOutputBuffer(outputIndex, true);
             outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
         }
+    }
+
+    /**
+     * Fit the decoded video inside the available viewer area without stretching.
+     * The SurfaceView is centered and letterboxed when the device aspect ratios differ.
+     */
+    private void fitSurfaceToVideo() {
+        if (viewerRoot == null || surfaceView == null
+                || videoWidth < 2 || videoHeight < 2) return;
+        int rootWidth = viewerRoot.getWidth();
+        int rootHeight = viewerRoot.getHeight();
+        if (rootWidth <= 0 || rootHeight <= 0) return;
+        if (rootWidth == lastFitRootWidth && rootHeight == lastFitRootHeight
+                && videoWidth == lastFitVideoWidth && videoHeight == lastFitVideoHeight) return;
+
+        float scale = Math.min(rootWidth / (float) videoWidth,
+                rootHeight / (float) videoHeight);
+        int fittedWidth = Math.max(2, Math.round(videoWidth * scale));
+        int fittedHeight = Math.max(2, Math.round(videoHeight * scale));
+        android.widget.FrameLayout.LayoutParams params =
+                (android.widget.FrameLayout.LayoutParams) surfaceView.getLayoutParams();
+        if (params.width != fittedWidth || params.height != fittedHeight
+                || params.gravity != android.view.Gravity.CENTER) {
+            params.width = fittedWidth;
+            params.height = fittedHeight;
+            params.gravity = android.view.Gravity.CENTER;
+            surfaceView.setLayoutParams(params);
+        }
+        lastFitRootWidth = rootWidth;
+        lastFitRootHeight = rootHeight;
+        lastFitVideoWidth = videoWidth;
+        lastFitVideoHeight = videoHeight;
     }
 
     private boolean handleTouch(MotionEvent event) {
