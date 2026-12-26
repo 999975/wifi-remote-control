@@ -204,6 +204,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     android.os.SystemClock.elapsedRealtime() - touchDownAt));
             int[] start = mapToVideo(touchDownX, touchDownY);
             int[] end = mapToVideo(endX, endY);
+            if (start == null || end == null) return true;
             int x1 = start[0];
             int y1 = start[1];
             int x2 = end[0];
@@ -231,6 +232,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         float renderedHeight = sourceHeight * scale;
         float left = (viewWidth - renderedWidth) / 2.0f;
         float top = (viewHeight - renderedHeight) / 2.0f;
+        if (x < left || y < top || x >= left + renderedWidth
+                || y >= top + renderedHeight) return null;
         float sourceX = Math.max(0.0f, Math.min(sourceWidth - 1.0f,
                 (x - left) / scale));
         float sourceY = Math.max(0.0f, Math.min(sourceHeight - 1.0f,
