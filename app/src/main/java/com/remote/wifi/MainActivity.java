@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
             try {
                 inputServiceStatus.setText(remoteInputService.ping());
             } catch (Exception error) {
-                inputServiceStatus.setText("Shizuku 输入服务连接异常：" + error.getMessage());
+                inputServiceStatus.setText("Shizuku 输入服务连接异常，请检查授权和服务状态" + error.getMessage());
             }
         }
 
@@ -219,7 +219,7 @@ public class MainActivity extends Activity {
         ScrollView page = createPage();
         LinearLayout content = pageContent(page);
 
-        addHeading(content, "连接到设备", "输入对方设备的局域网 IP 地址");
+        addHeading(content, "连接到设备", "输入对方设备的局域网地址");
         LinearLayout connectCard = card();
         connectCard.setGravity(Gravity.CENTER_VERTICAL);
         connectCard.setPadding(dp(14), dp(8), dp(8), dp(8));
@@ -246,7 +246,7 @@ public class MainActivity extends Activity {
         test.setOnClickListener(v -> testManualConnection());
         content.addView(test, matchWrap());
 
-        addHeading(content, "快速操作", "连接成功后可发送导航和触控指令");
+        addHeading(content, "快速操作", "连接成功后可发送导航和触控操作");
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.addView(makeSmallAction("返回", () -> sendRemoteCommand("WRC1|KEY|4")),
@@ -267,7 +267,7 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(0, dp(68), 1));
         content.addView(moreControls, matchWrap());
 
-        addHeading(content, "附近设备", "自动发现同一 Wi-Fi 下的设备");
+        addHeading(content, "附近设备", "自动发现同一无线网络中的设备");
         LinearLayout deviceCard = card();
         devicesView = new TextView(this);
         devicesView.setText("正在搜索设备…");
@@ -293,7 +293,7 @@ public class MainActivity extends Activity {
     private View buildSharePage() {
         ScrollView page = createPage();
         LinearLayout content = pageContent(page);
-        addHeading(content, "共享本机屏幕", "允许同一 Wi-Fi 下的设备查看并控制本机");
+        addHeading(content, "共享本机屏幕", "允许同一无线网络中的设备查看并控制本机");
 
         LinearLayout statusCard = card();
         TextView stateTitle = new TextView(this);
@@ -322,7 +322,7 @@ public class MainActivity extends Activity {
         });
         content.addView(stop, matchWrap());
 
-        addHeading(content, "输入控制权限", "使用 Shizuku 执行受限的点击、滑动和导航按键");
+        addHeading(content, "输入控制权限", "使用 Shizuku 执行受限的点击、滑动和导航操作");
         LinearLayout inputCard = card();
         inputServiceStatus = new TextView(this);
         inputServiceStatus.setText("Shizuku 输入服务：尚未连接");
@@ -339,7 +339,7 @@ public class MainActivity extends Activity {
     private View buildSettingsPage() {
         ScrollView page = createPage();
         LinearLayout content = pageContent(page);
-        addHeading(content, "设置", "连接、安全与屏幕传输");
+        addHeading(content, "设置", "连接、安全与屏幕画面传输");
 
         LinearLayout shizukuCard = card();
         TextView shizukuTitle = new TextView(this);
@@ -373,12 +373,12 @@ public class MainActivity extends Activity {
         shizukuCard.addView(testBack, matchWrap());
         content.addView(shizukuCard, matchWrap());
 
-        addHeading(content, "屏幕传输", "根据网络质量调整画质和流畅度");
+        addHeading(content, "屏幕传输", "根据网络状况调整画质和流畅度");
         LinearLayout videoCard = card();
         addLabel(videoCard, "传输码率");
         bitrateSpinner = new Spinner(this);
-        String[] bitrateLabels = {"1 Mbps（省流量）", "2 Mbps（默认）", "3 Mbps", "4 Mbps（更清晰）",
-                "6 Mbps（高画质）", "8 Mbps", "12 Mbps（最高）"};
+        String[] bitrateLabels = {"1 兆比特/秒（省流量）", "2 兆比特/秒（默认）", "3 兆比特/秒", "4 兆比特/秒（更清晰）",
+                "6 兆比特/秒（高画质）", "8 兆比特/秒", "12 兆比特/秒（最高）"};
         ArrayAdapter<String> bitrateAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item, bitrateLabels);
         bitrateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -400,7 +400,7 @@ public class MainActivity extends Activity {
 
         addLabel(videoCard, "传输帧率");
         fpsSpinner = new Spinner(this);
-        String[] fpsLabels = {"15 FPS（省流量）", "24 FPS（流畅）", "30 FPS（默认）", "60 FPS（高帧率）"};
+        String[] fpsLabels = {"每秒 15 帧（省流量）", "每秒 24 帧（流畅）", "每秒 30 帧（默认）", "每秒 60 帧（高帧率）"};
         ArrayAdapter<String> fpsAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item, fpsLabels);
         fpsAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -421,7 +421,7 @@ public class MainActivity extends Activity {
         videoCard.addView(fpsSpinner, matchWrap());
         content.addView(videoCard, matchWrap());
 
-        addHeading(content, "局域网访问", "未配对直连只适合可信任的 Wi-Fi 网络");
+        addHeading(content, "局域网访问", "未配对直连只适合可信任的无线网络");
         LinearLayout accessCard = card();
         Switch unpairedControl = new Switch(this);
         unpairedControl.setText("允许未配对设备直接控制");
@@ -434,12 +434,12 @@ public class MainActivity extends Activity {
                     .putBoolean("allow_unpaired_control", checked).apply();
             if (lanService != null) lanService.setAllowUnpairedControl(checked);
             if (lanStatus != null) lanStatus.setText(checked
-                    ? "未配对控制已开启：同一 Wi-Fi 子网内的设备可发送点击、滑动和导航按键"
+                    ? "未配对控制已开启：同一无线网络内的设备可发送点击、滑动和导航操作"
                     : "未配对控制已关闭：只允许设备发现和连接测试");
         });
         accessCard.addView(unpairedControl, matchWrap());
         TextView warning = new TextView(this);
-        warning.setText("开启后，同一 Wi-Fi 子网内无需配对即可发送控制指令。请勿在公共 Wi-Fi 下启用。");
+        warning.setText("开启后，同一无线网络内的设备无需配对即可发送控制指令。请勿在公共无线网络下启用。");
         warning.setTextSize(12);
         warning.setTextColor(Color.rgb(130, 88, 45));
         warning.setPadding(0, dp(8), 0, 0);
@@ -471,7 +471,7 @@ public class MainActivity extends Activity {
                     ? "Shizuku：已连接，应用已获授权"
                     : "Shizuku：已连接，应用尚未获授权");
         } catch (Throwable error) {
-            shizukuStatus.setText("Shizuku：状态检查失败");
+            shizukuStatus.setText("Shizuku：状态检查失败，请检查服务状态");
         }
     }
 
@@ -486,7 +486,7 @@ public class MainActivity extends Activity {
                 Shizuku.requestPermission(REQUEST_SHIZUKU);
             }
         } catch (Throwable error) {
-            shizukuStatus.setText("无法请求 Shizuku 授权：" + error.getMessage());
+            shizukuStatus.setText("无法请求 Shizuku 授权，请稍后重试：" + error.getMessage());
         }
     }
 
