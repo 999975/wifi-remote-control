@@ -108,8 +108,8 @@ public class ScreenCaptureService extends Service {
 
         // A repeated START must not create a second encoder or bind the same TCP port again.
         if (running || projection != null) {
-            Log.i(TAG, "Ignoring duplicate screen-capture start request");
-            return START_NOT_STICKY;
+            Log.i(TAG, "Screen sharing is already active; keeping the existing session");
+            return START_REDELIVER_INTENT;
         }
 
         bitRateBps = intent.getIntExtra(EXTRA_BIT_RATE_BPS, 2_000_000);
@@ -158,7 +158,10 @@ public class ScreenCaptureService extends Service {
             stopForeground(true);
             stopSelf(startId);
         }
-        return START_NOT_STICKY;
+        // Ask Android to redeliver the original user-approved start request if
+        // this foreground service is reclaimed. The MediaProjection token remains
+        // subject to Android's own lifetime and authorization rules.
+        return START_REDELIVER_INTENT;
     }
 
     @SuppressWarnings("deprecation")
@@ -175,12 +178,12 @@ public class ScreenCaptureService extends Service {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID, "屏幕共享", NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("远程控制时保持屏幕共享服务运行");
+            channel.setDescription("持续保持屏幕共享；应用切到后台后仍继续运行");
             manager.createNotificationChannel(channel);
             return new Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_menu_view)
                     .setContentTitle("局域网远程控制")
-                    .setContentText("正在处理屏幕画面，等待控制设备连接，端口：" + STREAM_PORT)
+                    .setContentText("屏幕共享持续运行中，等待设备连接，端口：" + STREAM_PORT)
                     .setOngoing(true)
                     .build();
         }
@@ -759,6 +762,15 @@ public class ScreenCaptureService extends Service {
             try { oldProjection.stop(); } catch (Exception ignored) { }
         }
         stopForeground(true);
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Do not stop sharing when the user removes the app task from Recents.
+        // The foreground service remains active until the user explicitly stops it
+        // or Android revokes the MediaProjection session.
+        Log.i(TAG, "App task removed; keeping foreground screen sharing active");
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
