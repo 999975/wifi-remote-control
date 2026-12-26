@@ -28,6 +28,9 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -41,16 +44,25 @@ public class ScreenCaptureService extends Service {
     public static final String EXTRA_FRAME_RATE = "screen_frame_rate";
 
     public static final int STREAM_PORT = 38473;
+    public static final int VIDEO_UDP_PORT = 38474;
     private static final String TAG = "WRC.ScreenCapture";
     private static final String CHANNEL_ID = "screen_capture";
     private static final int NOTIFICATION_ID = 38473;
     private static final int STREAM_MAGIC = 0x57524331; // WRC1
+    private static final int UDP_MAGIC = 0x57525531; // WRU1
+    private static final int UDP_HELLO = 1;
+    private static final int UDP_ACK = 2;
+    private static final int UDP_HEADER_BYTES = 24;
+    private static final int UDP_DATAGRAM_BYTES = 1200;
 
     private MediaProjection projection;
     private VirtualDisplay virtualDisplay;
     private MediaCodec encoder;
     private Surface encoderSurface;
     private ServerSocket serverSocket;
+    private DatagramSocket videoUdpSocket;
+    private volatile InetSocketAddress udpClientAddress;
+    private int nextUdpFrameId;
     private volatile Socket clientSocket;
     private volatile DataOutputStream clientOutput;
     private final Object clientLock = new Object();
@@ -198,6 +210,7 @@ public class ScreenCaptureService extends Service {
         running = true;
         sendQueue.clear();
         startServer();
+        startUdpReceiver();
         Thread senderThread = new Thread(this::sendQueuedPackets, "wrc-video-sender");
         senderThread.start();
         Thread drainThread = new Thread(this::drainEncoder, "wrc-h264-drain");
@@ -222,6 +235,7 @@ public class ScreenCaptureService extends Service {
                     accepted.setSendBufferSize(32 * 1024);
                     Socket previous;
                     synchronized (clientLock) {
+                        udpClientAddress = null;
                         previous = clientSocket;
                         clientOutput = null;
                         clientSocket = accepted;
@@ -266,13 +280,55 @@ public class ScreenCaptureService extends Service {
                         clientOutput = stream;
                         requestSyncFrame();
                     }
-                    Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
+                    Log.i(TAG, "Video client connected: " + accepted.getInetAddress()
+                            + "; TCP signaling " + STREAM_PORT + ", UDP video " + VIDEO_UDP_PORT);
                 } catch (IOException error) {
                     if (running) Log.w(TAG, "Video accept failed", error);
                 }
             }
         }, "wrc-video-server");
         serverThread.start();
+    }
+
+
+    // TCP remains the session/signaling channel. Video access units travel over UDP.
+    private void startUdpReceiver() throws IOException {
+        videoUdpSocket = new DatagramSocket(VIDEO_UDP_PORT);
+        videoUdpSocket.setReceiveBufferSize(512 * 1024);
+        Thread receiver = new Thread(() -> {
+            byte[] data = new byte[64];
+            while (running && videoUdpSocket != null && !videoUdpSocket.isClosed()) {
+                try {
+                    DatagramPacket packet = new DatagramPacket(data, data.length);
+                    videoUdpSocket.receive(packet);
+                    if (packet.getLength() < 8) continue;
+                    ByteBuffer message = ByteBuffer.wrap(
+                            packet.getData(), packet.getOffset(), packet.getLength());
+                    int magic = message.getInt();
+                    int type = message.getInt();
+                    if (magic != UDP_MAGIC || type != UDP_HELLO) continue;
+                    Socket current = clientSocket;
+                    if (current == null || current.isClosed()
+                            || !current.getInetAddress().equals(packet.getAddress())
+                            || !isSameWifiSubnet(packet.getAddress())
+                            || !isUnpairedAccessEnabled()) continue;
+                    InetSocketAddress endpoint = new InetSocketAddress(
+                            packet.getAddress(), packet.getPort());
+                    udpClientAddress = endpoint;
+                    ByteBuffer ack = ByteBuffer.allocate(8);
+                    ack.putInt(UDP_MAGIC);
+                    ack.putInt(UDP_ACK);
+                    videoUdpSocket.send(new DatagramPacket(
+                            ack.array(), ack.array().length, endpoint));
+                    Log.i(TAG, "UDP video endpoint registered: " + endpoint);
+                } catch (IOException error) {
+                    if (running) Log.w(TAG, "UDP registration receive failed", error);
+                } catch (Exception error) {
+                    if (running) Log.w(TAG, "UDP registration rejected", error);
+                }
+            }
+        }, "wrc-video-udp-handshake");
+        receiver.start();
     }
 
     private void drainEncoder() {
@@ -373,22 +429,29 @@ public class ScreenCaptureService extends Service {
                 EncodedPacket packet = sendQueue.poll(250L, TimeUnit.MILLISECONDS);
                 if (packet == null) continue;
                 DataOutputStream output;
+                InetSocketAddress udpEndpoint;
                 synchronized (clientLock) {
                     sendingSocket = clientSocket;
                     output = clientOutput;
+                    udpEndpoint = udpClientAddress;
                 }
                 // A packet captured for an earlier viewer must never leak into a new session.
                 if (sendingSocket == null || sendingSocket != packet.session
-                        || sendingSocket.isClosed() || output == null) continue;
+                        || sendingSocket.isClosed()) continue;
                 if (!isUnpairedAccessEnabled()) {
                     disconnectVideoClient(sendingSocket, "unpaired access disabled");
                     continue;
                 }
-                output.writeInt(packet.data.length);
-                output.writeLong(packet.presentationTimeUs);
-                output.writeInt(packet.flags);
-                output.write(packet.data);
-                output.flush();
+                if (udpEndpoint != null) {
+                    sendUdpFrame(packet, udpEndpoint);
+                } else if (output != null) {
+                    // Compatibility fallback for older viewers without UDP support.
+                    output.writeInt(packet.data.length);
+                    output.writeLong(packet.presentationTimeUs);
+                    output.writeInt(packet.flags);
+                    output.write(packet.data);
+                    output.flush();
+                }
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 break;
@@ -402,6 +465,34 @@ public class ScreenCaptureService extends Service {
         sendQueue.clear();
     }
 
+
+    private void sendUdpFrame(EncodedPacket packet, InetSocketAddress endpoint)
+            throws IOException {
+        DatagramSocket udp = videoUdpSocket;
+        if (udp == null || udp.isClosed()) return;
+        final int payloadBytes = UDP_DATAGRAM_BYTES - UDP_HEADER_BYTES;
+        int total = (packet.data.length + payloadBytes - 1) / payloadBytes;
+        if (total <= 0 || total > 4096) {
+            Log.w(TAG, "Skipping oversized UDP video frame: " + packet.data.length);
+            return;
+        }
+        int frameId = ++nextUdpFrameId;
+        for (int index = 0; index < total; index++) {
+            int offset = index * payloadBytes;
+            int count = Math.min(payloadBytes, packet.data.length - offset);
+            ByteBuffer datagram = ByteBuffer.allocate(UDP_HEADER_BYTES + count);
+            datagram.putInt(UDP_MAGIC);
+            datagram.putInt(frameId);
+            datagram.putLong(packet.presentationTimeUs);
+            datagram.putInt(packet.flags);
+            datagram.putShort((short) total);
+            datagram.putShort((short) index);
+            datagram.put(packet.data, offset, count);
+            byte[] bytes = datagram.array();
+            udp.send(new DatagramPacket(bytes, bytes.length, endpoint));
+        }
+    }
+
     private void disconnectVideoClient(Socket socket, String reason) {
         if (socket == null) return;
         boolean wasCurrent;
@@ -410,6 +501,7 @@ public class ScreenCaptureService extends Service {
             if (wasCurrent) {
                 clientSocket = null;
                 clientOutput = null;
+                udpClientAddress = null;
                 sendQueue.clear();
             }
         }
@@ -477,6 +569,7 @@ public class ScreenCaptureService extends Service {
             client = clientSocket;
             clientSocket = null;
             clientOutput = null;
+            udpClientAddress = null;
             sendQueue.clear();
         }
         if (client != null) {
@@ -485,6 +578,10 @@ public class ScreenCaptureService extends Service {
         if (serverSocket != null) {
             try { serverSocket.close(); } catch (IOException ignored) { }
             serverSocket = null;
+        }
+        if (videoUdpSocket != null) {
+            videoUdpSocket.close();
+            videoUdpSocket = null;
         }
         if (virtualDisplay != null) {
             virtualDisplay.release();
