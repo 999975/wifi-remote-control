@@ -126,22 +126,18 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout commandBar = new LinearLayout(this);
         commandBar.setOrientation(LinearLayout.HORIZONTAL);
-        Button remoteBack = new Button(this);
-        remoteBack.setText("对方返回");
-        remoteBack.setOnClickListener(v -> sendInputCommand("WRC1|KEY|4"));
-        commandBar.addView(remoteBack, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        Button remoteHome = new Button(this);
-        remoteHome.setText("对方主页");
-        remoteHome.setOnClickListener(v -> sendInputCommand("WRC1|KEY|3"));
-        commandBar.addView(remoteHome, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        Button inspectControls = new Button(this);
-        inspectControls.setText("读取控件");
-        inspectControls.setOnClickListener(v -> requestAccessibilityTree());
-        commandBar.addView(inspectControls, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        addNavigationButton(commandBar, "返回", 4);
+        addNavigationButton(commandBar, "主页", 3);
+        addNavigationButton(commandBar, "最近任务", 187);
         bottomPanel.addView(commandBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout systemBar = new LinearLayout(this);
+        systemBar.setOrientation(LinearLayout.HORIZONTAL);
+        addNavigationButton(systemBar, "通知栏", -100);
+        addNavigationButton(systemBar, "快捷设置", -101);
+        addNavigationButton(systemBar, "读取控件", 0);
+        bottomPanel.addView(systemBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         android.widget.FrameLayout.LayoutParams bottomParams =
                 new android.widget.FrameLayout.LayoutParams(
@@ -152,6 +148,21 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
         setContentView(root);
         surfaceView.getHolder().addCallback(this);
+    }
+
+    private void addNavigationButton(LinearLayout bar, String label, int keyCode) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setOnClickListener(v -> {
+            if (keyCode == 0) {
+                requestAccessibilityTree();
+            } else {
+                sendInputCommand("WRC1|KEY|" + keyCode);
+            }
+        });
+        bar.addView(button, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
     }
 
     @Override
