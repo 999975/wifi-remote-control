@@ -36,6 +36,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private float touchDownX;
     private float touchDownY;
     private long touchDownAt;
+    private volatile int videoWidth;
+    private volatile int videoHeight;
     private volatile boolean running;
     private volatile Socket socket;
     private volatile MediaCodec decoder;
@@ -122,6 +124,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             byte[] csd1 = new byte[csd1Length];
             input.readFully(csd1);
 
+            videoWidth = width;
+            videoHeight = height;
             MediaFormat format = MediaFormat.createVideoFormat(
                     MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
             format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
@@ -198,10 +202,12 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             float endY = event.getY();
             long duration = Math.max(50L, Math.min(2000L,
                     android.os.SystemClock.elapsedRealtime() - touchDownAt));
-            int x1 = normalize(touchDownX, surfaceView.getWidth());
-            int y1 = normalize(touchDownY, surfaceView.getHeight());
-            int x2 = normalize(endX, surfaceView.getWidth());
-            int y2 = normalize(endY, surfaceView.getHeight());
+            int[] start = mapToVideo(touchDownX, touchDownY);
+            int[] end = mapToVideo(endX, endY);
+            int x1 = start[0];
+            int y1 = start[1];
+            int x2 = end[0];
+            int y2 = end[1];
             float distance = (float) Math.hypot(endX - touchDownX, endY - touchDownY);
             if (distance < 18.0f * getResources().getDisplayMetrics().density) {
                 sendInputCommand("WRC1|TAP|" + x2 + "|" + y2);
@@ -214,10 +220,25 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         return action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL;
     }
 
-    private int normalize(float position, int dimension) {
-        if (dimension <= 1) return 5000;
-        return Math.max(0, Math.min(10000,
-                Math.round(position * 10000.0f / (float) dimension)));
+    private int[] mapToVideo(float x, float y) {
+        int viewWidth = Math.max(1, surfaceView.getWidth());
+        int viewHeight = Math.max(1, surfaceView.getHeight());
+        int sourceWidth = videoWidth > 0 ? videoWidth : viewWidth;
+        int sourceHeight = videoHeight > 0 ? videoHeight : viewHeight;
+        float scale = Math.min((float) viewWidth / sourceWidth,
+                (float) viewHeight / sourceHeight);
+        float renderedWidth = sourceWidth * scale;
+        float renderedHeight = sourceHeight * scale;
+        float left = (viewWidth - renderedWidth) / 2.0f;
+        float top = (viewHeight - renderedHeight) / 2.0f;
+        float sourceX = Math.max(0.0f, Math.min(sourceWidth - 1.0f,
+                (x - left) / scale));
+        float sourceY = Math.max(0.0f, Math.min(sourceHeight - 1.0f,
+                (y - top) / scale));
+        return new int[] {
+                Math.round(sourceX * 10000.0f / Math.max(1, sourceWidth - 1)),
+                Math.round(sourceY * 10000.0f / Math.max(1, sourceHeight - 1))
+        };
     }
 
     private void sendInputCommand(String command) {
