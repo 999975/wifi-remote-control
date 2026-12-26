@@ -19,7 +19,7 @@ import android.util.Log;
 import android.view.Surface;
 import android.view.WindowManager;
 import android.net.wifi.WifiManager;
-import android.net.wifi.DhcpInfo;
+import android.net.DhcpInfo;
 import java.net.InetAddress;
 
 import java.io.BufferedOutputStream;
