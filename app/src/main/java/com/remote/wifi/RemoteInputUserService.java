@@ -1,6 +1,10 @@
 package com.remote.wifi;
 
 import android.os.RemoteException;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.MotionEvent;
+import java.lang.reflect.Method;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -17,6 +21,7 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
     private BufferedWriter shellInput;
     private BufferedReader shellOutput;
     private int shellCommandId;
+    private long activeTouchDownTime;
 
     public RemoteInputUserService() {
     }
@@ -69,6 +74,82 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
                 return execute("keyevent", Integer.toString(keyCode));
             default:
                 return "该按键不在允许范围内";
+        }
+    }
+
+    @Override
+    public synchronized String touchDown(int x, int y) throws RemoteException {
+        if (!validCoordinate(x) || !validCoordinate(y)) return "触控坐标超出允许范围";
+        if (activeTouchDownTime != 0L) injectMotionEvent(MotionEvent.ACTION_CANCEL,
+                lastTouchX, lastTouchY);
+        activeTouchDownTime = android.os.SystemClock.uptimeMillis();
+        lastTouchX = x;
+        lastTouchY = y;
+        String result = injectMotionEvent(MotionEvent.ACTION_DOWN, x, y);
+        if (!"执行成功".equals(result)) activeTouchDownTime = 0L;
+        return result;
+    }
+
+    @Override
+    public synchronized String touchMove(int x, int y) throws RemoteException {
+        if (activeTouchDownTime == 0L) return "当前没有开始 Shizuku 连续触摸";
+        if (!validCoordinate(x) || !validCoordinate(y)) return "触控坐标超出允许范围";
+        String result = injectMotionEvent(MotionEvent.ACTION_MOVE, x, y);
+        if ("执行成功".equals(result)) {
+            lastTouchX = x;
+            lastTouchY = y;
+        }
+        return result;
+    }
+
+    @Override
+    public synchronized String touchUp(int x, int y) throws RemoteException {
+        return finishRawTouch(MotionEvent.ACTION_UP, x, y);
+    }
+
+    @Override
+    public synchronized String touchCancel(int x, int y) throws RemoteException {
+        return finishRawTouch(MotionEvent.ACTION_CANCEL, x, y);
+    }
+
+    private int lastTouchX;
+    private int lastTouchY;
+
+    private String finishRawTouch(int action, int x, int y) {
+        if (activeTouchDownTime == 0L) return "当前没有开始 Shizuku 连续触摸";
+        if (!validCoordinate(x) || !validCoordinate(y)) {
+            x = lastTouchX;
+            y = lastTouchY;
+        }
+        String result = injectMotionEvent(action, x, y);
+        activeTouchDownTime = 0L;
+        return result;
+    }
+
+    private String injectMotionEvent(int action, int normalizedX, int normalizedY) {
+        MotionEvent event = null;
+        try {
+            int[] size = screenSize();
+            long now = android.os.SystemClock.uptimeMillis();
+            long down = activeTouchDownTime == 0L ? now : activeTouchDownTime;
+            event = MotionEvent.obtain(down, now, action,
+                    scale(normalizedX, size[0]), scale(normalizedY, size[1]), 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+
+            Class<?> managerClass = Class.forName("android.hardware.input.InputManager");
+            Method getInstance = managerClass.getDeclaredMethod("getInstance");
+            getInstance.setAccessible(true);
+            Object manager = getInstance.invoke(null);
+            Method inject = managerClass.getMethod("injectInputEvent", InputEvent.class, int.class);
+            Object accepted = inject.invoke(manager, event, 0 /* async injection */);
+            return Boolean.TRUE.equals(accepted) ? "执行成功"
+                    : "Shizuku 底层触摸注入被系统拒绝";
+        } catch (Throwable error) {
+            Throwable cause = error.getCause() == null ? error : error.getCause();
+            return "Shizuku 底层触摸不可用：" + cause.getClass().getSimpleName()
+                    + (cause.getMessage() == null ? "" : "：" + cause.getMessage());
+        } finally {
+            if (event != null) event.recycle();
         }
     }
 
