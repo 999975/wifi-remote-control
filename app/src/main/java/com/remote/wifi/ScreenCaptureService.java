@@ -28,6 +28,8 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 public class ScreenCaptureService extends Service {
     public static final String ACTION_START = "com.remote.wifi.action.START_CAPTURE";
@@ -59,6 +61,9 @@ public class ScreenCaptureService extends Service {
     private long encodedFrames;
     private int bitRateBps = 2_000_000;
     private int frameRate = 30;
+    // Keep encoder draining independent from network writes. A slow peer is disconnected
+    // instead of allowing an unbounded backlog of stale screen frames to accumulate.
+    private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(8);
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -188,7 +193,10 @@ public class ScreenCaptureService extends Service {
         if (virtualDisplay == null) throw new IllegalStateException("创建虚拟屏幕失败");
 
         running = true;
+        sendQueue.clear();
         startServer();
+        Thread senderThread = new Thread(this::sendQueuedPackets, "wrc-video-sender");
+        senderThread.start();
         Thread drainThread = new Thread(this::drainEncoder, "wrc-h264-drain");
         drainThread.start();
     }
@@ -241,6 +249,8 @@ public class ScreenCaptureService extends Service {
                     stream.writeInt(config1.length);
                     stream.write(config1);
                     stream.flush();
+                    // Start each viewer with a clean queue; its decoder will wait for the next key frame.
+                    sendQueue.clear();
                     clientOutput = stream;
                     Log.i(TAG, "Video client connected: " + accepted.getInetAddress());
                 } catch (IOException error) {
@@ -304,30 +314,73 @@ public class ScreenCaptureService extends Service {
         }
     }
 
+    // Called by the MediaCodec drain thread: never performs socket I/O here.
     private void sendPacket(byte[] packet, long ptsUs, int flags) {
         Socket socket = clientSocket;
-        DataOutputStream output = clientOutput;
-        if (socket == null || socket.isClosed() || output == null) return;
+        if (socket == null || socket.isClosed() || clientOutput == null) return;
         if (!isUnpairedAccessEnabled()) {
-            try { socket.close(); } catch (IOException ignored) { }
-            if (clientSocket == socket) { clientSocket = null; clientOutput = null; }
+            disconnectVideoClient(socket, "unpaired access disabled");
             return;
         }
-        try {
-            synchronized (output) {
-                output.writeInt(packet.length);
-                output.writeLong(ptsUs);
-                output.writeInt(flags);
-                output.write(packet);
+        if (!sendQueue.offer(new EncodedPacket(packet, ptsUs, flags))) {
+            // A full queue means the viewer cannot keep up. Drop that connection so
+            // encoding remains real-time rather than sending increasingly stale frames.
+            Log.w(TAG, "Video send queue full; disconnecting slow viewer");
+            disconnectVideoClient(socket, "send queue full");
+        }
+    }
+
+    private void sendQueuedPackets() {
+        while (running) {
+            try {
+                EncodedPacket packet = sendQueue.poll(250L, TimeUnit.MILLISECONDS);
+                if (packet == null) continue;
+                Socket socket = clientSocket;
+                DataOutputStream output = clientOutput;
+                if (socket == null || socket.isClosed() || output == null) continue;
+                if (!isUnpairedAccessEnabled()) {
+                    disconnectVideoClient(socket, "unpaired access disabled");
+                    continue;
+                }
+                output.writeInt(packet.data.length);
+                output.writeLong(packet.presentationTimeUs);
+                output.writeInt(packet.flags);
+                output.write(packet.data);
                 output.flush();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (IOException error) {
+                Socket failed = clientSocket;
+                Log.i(TAG, "Video client disconnected during send", error);
+                if (failed != null) disconnectVideoClient(failed, "socket write failed");
+            } catch (Exception error) {
+                if (running) Log.w(TAG, "Video sender failed", error);
             }
-        } catch (IOException error) {
-            Log.i(TAG, "Video client disconnected", error);
-            try { socket.close(); } catch (IOException ignored) { }
-            if (clientSocket == socket) {
-                clientSocket = null;
-                clientOutput = null;
-            }
+        }
+        sendQueue.clear();
+    }
+
+    private void disconnectVideoClient(Socket socket, String reason) {
+        if (socket == null) return;
+        if (clientSocket == socket) {
+            clientSocket = null;
+            clientOutput = null;
+        }
+        sendQueue.clear();
+        try { socket.close(); } catch (IOException ignored) { }
+        Log.i(TAG, "Video client closed: " + reason);
+    }
+
+    private static final class EncodedPacket {
+        final byte[] data;
+        final long presentationTimeUs;
+        final int flags;
+
+        EncodedPacket(byte[] data, long presentationTimeUs, int flags) {
+            this.data = data;
+            this.presentationTimeUs = presentationTimeUs;
+            this.flags = flags;
         }
     }
 
@@ -370,6 +423,7 @@ public class ScreenCaptureService extends Service {
         if (stopping) return;
         stopping = true;
         running = false;
+        sendQueue.clear();
         Socket client = clientSocket;
         clientSocket = null;
         clientOutput = null;
