@@ -144,7 +144,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         addNavigationButton(commandBar, "⌂  主页", 3);
         addNavigationButton(commandBar, "□  最近任务", 187);
         bottomPanel.addView(commandBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.round(48 * getResources().getDisplayMetrics().density)));
 
         LinearLayout systemBar = new LinearLayout(this);
         systemBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -154,7 +154,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         addNavigationButton(systemBar, "快捷设置", -101);
         addNavigationButton(systemBar, "读取控件", 0);
         bottomPanel.addView(systemBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.round(44 * getResources().getDisplayMetrics().density)));
         android.widget.FrameLayout.LayoutParams bottomParams =
                 new android.widget.FrameLayout.LayoutParams(
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
