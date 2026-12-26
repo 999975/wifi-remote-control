@@ -7,6 +7,9 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkRequest;
 import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
@@ -85,6 +88,9 @@ public class ScreenCaptureService extends Service {
     // instead of allowing an unbounded backlog of stale screen frames to accumulate.
     private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(4);
     private volatile boolean awaitingKeyFrame;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback wifiNetworkCallback;
+    private volatile boolean stoppingForWifiLoss;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -137,6 +143,7 @@ public class ScreenCaptureService extends Service {
                 }
             }, null);
             startCapture();
+            registerWifiNetworkCallback();
             Log.i(TAG, "H.264 capture started at " + videoWidth + "x" + videoHeight
                     + ", bitrate=" + (bitRateBps / 1_000_000.0) + " Mbps, fps=" + frameRate
                     + ", TCP port " + STREAM_PORT);
@@ -580,8 +587,62 @@ public class ScreenCaptureService extends Service {
         }
     }
 
+    private void registerWifiNetworkCallback() {
+        if (wifiNetworkCallback != null) return;
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (connectivityManager == null) return;
+        wifiNetworkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onLost(Network network) {
+                // Only pause sharing when Wi-Fi itself is gone. A mobile-network change
+                // must not stop an otherwise working local Wi-Fi session.
+                if (wifiIpAddress() == 0) {
+                    Log.w(TAG, "Wi-Fi disconnected; stopping screen sharing until user starts it again");
+                    stoppingForWifiLoss = true;
+                    stopCapture();
+                    stopSelf();
+                }
+            }
+        };
+        try {
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    .build();
+            connectivityManager.registerNetworkCallback(request, wifiNetworkCallback);
+            if (wifiIpAddress() == 0) {
+                Log.w(TAG, "Wi-Fi is unavailable; screen sharing cannot remain active");
+                stoppingForWifiLoss = true;
+                stopCapture();
+                stopSelf();
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Unable to monitor Wi-Fi connectivity", error);
+            wifiNetworkCallback = null;
+        }
+    }
+
+    private int wifiIpAddress() {
+        try {
+            WifiManager wifi = (WifiManager) getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wifi == null || !wifi.isWifiEnabled()) return 0;
+            return wifi.getConnectionInfo().getIpAddress();
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    private void unregisterWifiNetworkCallback() {
+        if (connectivityManager != null && wifiNetworkCallback != null) {
+            try { connectivityManager.unregisterNetworkCallback(wifiNetworkCallback); }
+            catch (Exception ignored) { }
+        }
+        wifiNetworkCallback = null;
+        connectivityManager = null;
+    }
+
     private void stopCapture() {
         if (stopping) return;
+        unregisterWifiNetworkCallback();
         stopping = true;
         running = false;
         isSharingScreen = false;
