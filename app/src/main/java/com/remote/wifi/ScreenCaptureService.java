@@ -118,7 +118,7 @@ public class ScreenCaptureService extends Service {
             final MediaProjection startedProjection =
                     manager.getMediaProjection(resultCode, resultData);
             if (startedProjection == null) {
-                throw new IllegalStateException("系统未返回屏幕采集授权");
+                throw new IllegalStateException("系统未返回屏幕共享授权");
             }
             projection = startedProjection;
             startedProjection.registerCallback(new MediaProjection.Callback() {
@@ -156,20 +156,20 @@ public class ScreenCaptureService extends Service {
                 (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID, "屏幕采集", NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("远程控制时保持屏幕采集服务运行");
+                    CHANNEL_ID, "屏幕共享", NotificationManager.IMPORTANCE_LOW);
+            channel.setDescription("远程控制时保持屏幕共享服务运行");
             manager.createNotificationChannel(channel);
             return new Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_menu_view)
                     .setContentTitle("局域网远程控制")
-                    .setContentText("正在编码 H.264，等待控制端连接：" + STREAM_PORT)
+                    .setContentText("正在处理屏幕画面，等待控制设备连接，端口：" + STREAM_PORT)
                     .setOngoing(true)
                     .build();
         }
         return new Notification.Builder(this)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("局域网远程控制")
-                .setContentText("正在编码 H.264，等待控制端连接：" + STREAM_PORT)
+                .setContentText("正在处理屏幕画面，等待控制设备连接，端口：" + STREAM_PORT)
                 .setOngoing(true)
                 .build();
     }
