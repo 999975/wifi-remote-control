@@ -227,12 +227,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
             format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
             format.setByteBuffer("csd-1", ByteBuffer.wrap(csd1));
-            sessionDecoder = MediaCodec.createDecoderByType(
-                    MediaFormat.MIMETYPE_VIDEO_AVC);
             if (generation != sessionGeneration || !running) return;
+            sessionDecoder = createAndStartDecoder(width, height, csd0, csd1, surface);
             decoder = sessionDecoder;
-            sessionDecoder.configure(format, surface, null, 0);
-            sessionDecoder.start();
             boolean udpReady = tryStartUdp(host);
             runOnUiThread(() -> status.setText("已连接 " + host + " · " + width + "×" + height
                     + (udpReady ? " · 低延迟模式" : " · 兼容模式")));
@@ -263,6 +260,55 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
+
+    // Android 11+ decoders may support the low-latency operating mode.
+    // Try it opportunistically, then fall back to the ordinary AVC decoder
+    // configuration if this device/codec does not accept the low-latency key.
+    private MediaCodec createAndStartDecoder(int width, int height,
+            byte[] csd0, byte[] csd1, Surface surface) throws IOException {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            MediaCodec lowLatencyDecoder = null;
+            try {
+                MediaFormat lowLatencyFormat = MediaFormat.createVideoFormat(
+                        MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
+                lowLatencyFormat.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
+                lowLatencyFormat.setByteBuffer("csd-1", ByteBuffer.wrap(csd1));
+                lowLatencyFormat.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                lowLatencyDecoder = MediaCodec.createDecoderByType(
+                        MediaFormat.MIMETYPE_VIDEO_AVC);
+                lowLatencyDecoder.configure(lowLatencyFormat, surface, null, 0);
+                lowLatencyDecoder.start();
+                android.util.Log.i("ScreenViewer", "Using Android low-latency AVC decoder mode");
+                return lowLatencyDecoder;
+            } catch (Exception unsupported) {
+                if (lowLatencyDecoder != null) {
+                    try { lowLatencyDecoder.stop(); } catch (Exception ignored) { }
+                    try { lowLatencyDecoder.release(); } catch (Exception ignored) { }
+                }
+                android.util.Log.i("ScreenViewer",
+                        "Low-latency decoder mode unavailable; using standard AVC mode",
+                        unsupported);
+            }
+        }
+
+        MediaFormat standardFormat = MediaFormat.createVideoFormat(
+                MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
+        standardFormat.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
+        standardFormat.setByteBuffer("csd-1", ByteBuffer.wrap(csd1));
+        MediaCodec standardDecoder = MediaCodec.createDecoderByType(
+                MediaFormat.MIMETYPE_VIDEO_AVC);
+        try {
+            standardDecoder.configure(standardFormat, surface, null, 0);
+            standardDecoder.start();
+            return standardDecoder;
+        } catch (IOException error) {
+            try { standardDecoder.release(); } catch (Exception ignored) { }
+            throw error;
+        } catch (RuntimeException error) {
+            try { standardDecoder.release(); } catch (Exception ignored) { }
+            throw error;
+        }
+    }
 
     private boolean tryStartUdp(String host) {
         DatagramSocket udp = null;
