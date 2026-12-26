@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
             try {
                 inputServiceStatus.setText(remoteInputService.ping());
             } catch (Exception error) {
-                inputServiceStatus.setText("Shizuku 输入服务连接异常，请检查授权和服务状态" + error.getMessage());
+                inputServiceStatus.setText("Shizuku 输入服务连接异常，请检查授权和服务状态");
             }
         }
 
@@ -486,7 +486,7 @@ public class MainActivity extends Activity {
                 Shizuku.requestPermission(REQUEST_SHIZUKU);
             }
         } catch (Throwable error) {
-            shizukuStatus.setText("无法请求 Shizuku 授权，请稍后重试：" + error.getMessage());
+            shizukuStatus.setText("无法请求 Shizuku 授权，请检查 Shizuku 服务后重试。");
         }
     }
 
@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
             inputServiceStatus.setText("正在连接 Shizuku 输入服务…");
             Shizuku.bindUserService(userServiceArgs, userServiceConnection);
         } catch (Throwable error) {
-            inputServiceStatus.setText("输入服务启动失败：" + error.getMessage());
+            inputServiceStatus.setText("输入服务启动失败，请检查 Shizuku 授权和服务状态。");
         }
     }
 
@@ -527,7 +527,7 @@ public class MainActivity extends Activity {
         try {
             inputServiceStatus.setText(remoteInputService.key(keyCode));
         } catch (Exception error) {
-            inputServiceStatus.setText("发送按键失败：" + error.getMessage());
+            inputServiceStatus.setText("发送按键失败，请检查连接状态。");
         }
     }
 
@@ -584,7 +584,7 @@ public class MainActivity extends Activity {
                     else startService(service);
                     projectionStatus.setText("屏幕采集：正在启动前台采集服务");
                 } catch (Exception error) {
-                    projectionStatus.setText("屏幕采集启动失败：" + error.getMessage());
+                    projectionStatus.setText("屏幕共享启动失败，请重新授权屏幕录制并重试。");
                 }
             } else {
                 projectionStatus.setText("屏幕采集：未授权");
