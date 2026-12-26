@@ -195,18 +195,15 @@ public final class LanDiscoveryService {
                 output.println("WRC1|ERROR|NOT_SAME_WIFI");
                 return;
             }
-            IRemoteInputService service = remoteInputService;
-            boolean preferAccessibility = context.getSharedPreferences(
-                    "remote_control_settings", Context.MODE_PRIVATE)
-                    .getBoolean("prefer_accessibility", true);
             boolean accessibilityDumpRequested = "WRC1|DUMP_NODES".equals(line);
-            if (accessibilityDumpRequested && !RemoteAccessibilityService.isConnected()) {
-                output.println("WRC1|NODES_ERROR|ACCESSIBILITY_OFFLINE");
-                return;
-            }
-            if (!accessibilityDumpRequested && service == null && (!preferAccessibility
-                    || !RemoteAccessibilityService.isConnected())) {
-                output.println("WRC1|ERROR|INPUT_SERVICE_OFFLINE");
+            // All remote input is executed by AccessibilityService. Shizuku is not
+            // used as a fallback, so behavior and permissions remain consistent.
+            if (!RemoteAccessibilityService.isConnected()) {
+                if (accessibilityDumpRequested) {
+                    output.println("WRC1|NODES_ERROR|ACCESSIBILITY_OFFLINE");
+                } else {
+                    output.println("WRC1|ERROR|ACCESSIBILITY_OFFLINE");
+                }
                 return;
             }
             int commands = 0;
@@ -228,27 +225,20 @@ public final class LanDiscoveryService {
                         line = input.readLine();
                         continue;
                     }
-                    boolean useAccessibility = preferAccessibility
-                            && RemoteAccessibilityService.isConnected();
                     if (parts.length == 4 && "WRC1".equals(parts[0]) && "TAP".equals(parts[1])) {
                         int x = parseInt(parts[2]), y = parseInt(parts[3]);
-                        result = useAccessibility ? RemoteAccessibilityService.tap(x, y) : null;
-                        if (result == null) result = service != null ? service.tap(x, y)
-                                : "无障碍服务尚未连接，且 Shizuku 不可用";
+                        result = RemoteAccessibilityService.tap(x, y);
+                        if (result == null) result = "无障碍服务已断开，请重新开启无障碍服务";
                     } else if (parts.length == 7 && "WRC1".equals(parts[0]) && "SWIPE".equals(parts[1])) {
                         int x1 = parseInt(parts[2]), y1 = parseInt(parts[3]);
                         int x2 = parseInt(parts[4]), y2 = parseInt(parts[5]);
                         int duration = parseInt(parts[6]);
-                        result = useAccessibility
-                                ? RemoteAccessibilityService.swipe(x1, y1, x2, y2, duration) : null;
-                        if (result == null) result = service != null
-                                ? service.swipe(x1, y1, x2, y2, duration)
-                                : "无障碍服务尚未连接，且 Shizuku 不可用";
+                        result = RemoteAccessibilityService.swipe(x1, y1, x2, y2, duration);
+                        if (result == null) result = "无障碍服务已断开，请重新开启无障碍服务";
                     } else if (parts.length == 3 && "WRC1".equals(parts[0]) && "KEY".equals(parts[1])) {
                         int keyCode = parseInt(parts[2]);
-                        result = useAccessibility ? RemoteAccessibilityService.key(keyCode) : null;
-                        if (result == null) result = service != null ? service.key(keyCode)
-                                : "该按键需要 Shizuku 备用服务";
+                        result = RemoteAccessibilityService.key(keyCode);
+                        if (result == null) result = "该按键暂不支持无障碍操作";
                     } else {
                         output.println("WRC1|ERROR|BAD_COMMAND");
                         break;
