@@ -551,15 +551,14 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private boolean decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
             int packetLength, long ptsUs, int flags, MediaCodec.BufferInfo info) throws IOException {
         int inputIndex = -1;
-        // On Android 7 the UDP receive and decode work share one thread. A long
-        // input-buffer wait lets newer datagrams accumulate behind stale frames.
-        // Prefer dropping this access unit and recovering at the next IDR over
-        // blocking reception; allow legacy codecs a bounded 50 ms scheduling window.
-        long inputWaitMs = android.os.Build.VERSION.SDK_INT <= 25 ? 50L : 35L;
+        // Keep the UDP receive loop responsive on Android 7: wait only briefly
+        // for a decoder input slot so old screen frames cannot accumulate in the
+        // kernel receive queue while this thread is blocked.
+        long inputWaitMs = android.os.Build.VERSION.SDK_INT <= 25 ? 20L : 25L;
         long inputDeadline = android.os.SystemClock.elapsedRealtime() + inputWaitMs;
         while (running && inputIndex < 0
                 && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
-            inputIndex = videoDecoder.dequeueInputBuffer(5_000);
+            inputIndex = videoDecoder.dequeueInputBuffer(2_000);
         }
         if (!running) return false;
         if (inputIndex < 0) return false;
@@ -574,7 +573,10 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         }
         inputBuffer.put(packet, 0, packetLength);
         videoDecoder.queueInputBuffer(inputIndex, 0, packetLength, ptsUs, flags);
-        int outputIndex = videoDecoder.dequeueOutputBuffer(info, 5_000);
+        // Never wait for a rendered output on the network receive thread.
+        // Surface output is released as soon as it is ready; the next UDP datagram
+        // can be received immediately instead of adding a fixed per-frame delay.
+        int outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
         while (outputIndex >= 0) {
             videoDecoder.releaseOutputBuffer(outputIndex, true);
             outputIndex = videoDecoder.dequeueOutputBuffer(info, 0);
