@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
     private TextView inputServiceStatus;
     private TextView projectionStatus;
     private TextView lanStatus;
-    private TextView devicesView;
+    private LinearLayout devicesView;
     private EditText ipInput;
     private Spinner bitrateSpinner;
     private Spinner fpsSpinner;
@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
         lanService = new LanDiscoveryService(this, new LanDiscoveryService.Listener() {
             @Override public void onDevicesChanged(String summary) {
                 runOnUiThread(() -> {
-                    if (devicesView != null) devicesView.setText(summary);
+                    updateDiscoveredDevices(summary);
                 });
             }
             @Override public void onStatus(String status) {
@@ -275,11 +275,14 @@ public class MainActivity extends Activity {
 
         addHeading(content, "附近设备", "自动发现同一无线网络中的设备");
         LinearLayout deviceCard = card();
-        devicesView = new TextView(this);
-        devicesView.setText("正在搜索设备…");
-        devicesView.setTextSize(14);
-        devicesView.setTextColor(Color.rgb(65, 72, 84));
-        devicesView.setPadding(dp(4), dp(8), dp(4), dp(8));
+        devicesView = new LinearLayout(this);
+        devicesView.setOrientation(LinearLayout.VERTICAL);
+        TextView searching = new TextView(this);
+        searching.setText("正在搜索设备…");
+        searching.setTextSize(14);
+        searching.setTextColor(Color.rgb(65, 72, 84));
+        searching.setPadding(dp(4), dp(8), dp(4), dp(8));
+        devicesView.addView(searching, matchWrap());
         deviceCard.addView(devicesView, matchWrap());
         content.addView(deviceCard, matchWrap());
 
@@ -453,6 +456,64 @@ public class MainActivity extends Activity {
         content.addView(accessCard, matchWrap());
 
         return page;
+    }
+
+    private void updateDiscoveredDevices(String summary) {
+        if (devicesView == null) return;
+        devicesView.removeAllViews();
+        if (summary == null || summary.trim().isEmpty() || "尚未发现其他设备".equals(summary.trim())) {
+            TextView empty = new TextView(this);
+            empty.setText("暂未发现设备，请确认对方已打开应用并连接同一 Wi-Fi。");
+            empty.setTextSize(13);
+            empty.setTextColor(Color.rgb(95, 103, 117));
+            empty.setPadding(dp(4), dp(10), dp(4), dp(10));
+            devicesView.addView(empty, matchWrap());
+            return;
+        }
+        String[] rows = summary.split("\\n");
+        for (String row : rows) {
+            int split = row.lastIndexOf("  ");
+            if (split <= 0 || split + 2 >= row.length()) continue;
+            String name = row.substring(0, split).trim();
+            String endpoint = row.substring(split + 2).trim();
+            int colon = endpoint.lastIndexOf(':');
+            String host = colon > 0 ? endpoint.substring(0, colon) : endpoint;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(12), dp(11), dp(12), dp(11));
+            item.setBackground(round(Color.rgb(246, 248, 252), dp(10)));
+            TextView deviceName = new TextView(this);
+            deviceName.setText(name);
+            deviceName.setTextSize(15);
+            deviceName.setTypeface(null, 1);
+            deviceName.setTextColor(Color.rgb(38, 43, 52));
+            item.addView(deviceName, matchWrap());
+            TextView deviceAddress = new TextView(this);
+            deviceAddress.setText(host + "    点击连接实时屏幕");
+            deviceAddress.setTextSize(12);
+            deviceAddress.setTextColor(Color.rgb(95, 103, 117));
+            item.addView(deviceAddress, matchWrap());
+            item.setOnClickListener(v -> openRemoteScreen(host));
+            LinearLayout.LayoutParams lp = matchWrap();
+            lp.bottomMargin = dp(7);
+            devicesView.addView(item, lp);
+        }
+        if (devicesView.getChildCount() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("发现设备信息异常，请刷新后重试。");
+            empty.setTextSize(13);
+            empty.setTextColor(Color.rgb(95, 103, 117));
+            devicesView.addView(empty, matchWrap());
+        }
+    }
+
+    private void openRemoteScreen(String selectedHost) {
+        String host = selectedHost == null ? "" : selectedHost.trim();
+        if (host.isEmpty()) return;
+        if (ipInput != null) ipInput.setText(host);
+        Intent viewer = new Intent(this, ScreenViewerActivity.class);
+        viewer.putExtra(ScreenViewerActivity.EXTRA_HOST, host);
+        startActivity(viewer);
     }
 
     private void openRemoteScreen() {
