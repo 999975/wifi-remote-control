@@ -238,6 +238,20 @@ public class MainActivity extends Activity {
         remoteSwipe.setOnClickListener(v -> sendRemoteCommand("WRC1|SWIPE|5000|7500|5000|2500|350"));
         root.addView(remoteSwipe, params());
 
+        Button viewScreen = new Button(this);
+        viewScreen.setText("查看对方实时屏幕");
+        viewScreen.setOnClickListener(v -> {
+            String host = ipInput.getText().toString().trim();
+            if (host.isEmpty()) {
+                lanStatus.setText("请先输入正在采集屏幕的设备 IP");
+                return;
+            }
+            Intent viewer = new Intent(this, ScreenViewerActivity.class);
+            viewer.putExtra(ScreenViewerActivity.EXTRA_HOST, host);
+            startActivity(viewer);
+        });
+        root.addView(viewScreen, params());
+
         TextView note = new TextView(this);
         note.setText("当前阶段：设备发现、TCP 连通性与 Shizuku 输入服务连接。尚未接入画面传输。");
         note.setTextSize(12);
