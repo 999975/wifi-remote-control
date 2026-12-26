@@ -109,9 +109,23 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                     || width > 4096 || height > 4096) {
                 throw new IOException("视频流格式不正确");
             }
+            int csd0Length = input.readInt();
+            if (csd0Length <= 0 || csd0Length > 65536) {
+                throw new IOException("H.264 SPS 数据异常");
+            }
+            byte[] csd0 = new byte[csd0Length];
+            input.readFully(csd0);
+            int csd1Length = input.readInt();
+            if (csd1Length <= 0 || csd1Length > 65536) {
+                throw new IOException("H.264 PPS 数据异常");
+            }
+            byte[] csd1 = new byte[csd1Length];
+            input.readFully(csd1);
 
             MediaFormat format = MediaFormat.createVideoFormat(
                     MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
+            format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
+            format.setByteBuffer("csd-1", ByteBuffer.wrap(csd1));
             MediaCodec videoDecoder = MediaCodec.createDecoderByType(
                     MediaFormat.MIMETYPE_VIDEO_AVC);
             decoder = videoDecoder;
