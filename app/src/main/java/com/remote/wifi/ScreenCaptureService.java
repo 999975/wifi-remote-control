@@ -44,6 +44,7 @@ public class ScreenCaptureService extends Service {
     public static final String EXTRA_RESULT_DATA = "projection_result_data";
     public static final String EXTRA_BIT_RATE_BPS = "screen_bit_rate_bps";
     public static final String EXTRA_FRAME_RATE = "screen_frame_rate";
+    public static final String EXTRA_MAX_LONG_EDGE = "screen_max_long_edge";
 
     public static final int STREAM_PORT = 38473;
     public static final int VIDEO_UDP_PORT = 38474;
