@@ -58,7 +58,7 @@ public final class LanDiscoveryService {
         workers.execute(this::runDiscoveryReceiver);
         workers.execute(this::runDiscoverySender);
         workers.execute(this::runControlServer);
-        listener.onStatus("局域网：正在搜索同一 Wi-Fi 下的设备…");
+        listener.onStatus("局域网：正在搜索同一无线网络中的设备…");
     }
 
     public synchronized void stop() {
@@ -102,7 +102,7 @@ public final class LanDiscoveryService {
                 publishPeers();
             }
         } catch (Exception error) {
-            if (running) listener.onStatus("局域网发现接收失败：" + error.getMessage());
+            if (running) listener.onStatus("设备搜索接收异常，请检查网络" + error.getMessage());
         }
     }
 
@@ -129,7 +129,7 @@ public final class LanDiscoveryService {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Exception error) {
-                if (running) listener.onStatus("局域网广播失败：" + error.getMessage());
+                if (running) listener.onStatus("设备搜索广播异常，请检查网络" + error.getMessage());
                 try { Thread.sleep(3000L); }
                 catch (InterruptedException stopped) {
                     Thread.currentThread().interrupt();
@@ -148,7 +148,7 @@ public final class LanDiscoveryService {
                 workers.execute(() -> handleClient(client));
             }
         } catch (Exception error) {
-            if (running) listener.onStatus("控制通道启动失败：" + error.getMessage());
+            if (running) listener.onStatus("远程控制服务启动失败，请检查端口占用" + error.getMessage());
         }
     }
 
@@ -219,10 +219,10 @@ public final class LanDiscoveryService {
                 output.println(command);
                 String response = input.readLine();
                 result = response != null && response.startsWith("WRC1|RESULT|OK")
-                        ? "远程指令执行成功"
-                        : response != null ? "远程设备拒绝指令：" + response : "远程设备无响应";
+                        ? "远程操作执行成功"
+                        : response != null ? "对方设备拒绝了控制操作：" + response : "对方设备没有响应";
             } catch (Exception error) {
-                result = "远程控制失败：" + error.getMessage();
+                result = "远程控制失败，请检查网络：" + error.getMessage();
             }
             callback.accept(result);
         });
@@ -241,9 +241,9 @@ public final class LanDiscoveryService {
                 output.println("WRC1|PING|" + deviceId);
                 String response = input.readLine();
                 result = response != null && response.startsWith("WRC1|PONG|")
-                        ? "连接成功：" + host : "连接失败：对方协议响应异常";
+                        ? "连接成功：" + host : "连接失败，请检查网络：对方设备响应异常";
             } catch (Exception error) {
-                result = "连接失败：" + error.getMessage();
+                result = "连接失败，请检查网络：" + error.getMessage();
             }
             callback.accept(result);
         });
