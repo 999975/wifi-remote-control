@@ -172,7 +172,7 @@ public class ScreenCaptureService extends Service {
             while (running) {
                 try {
                     Socket accepted = serverSocket.accept();
-                    if (!isSameWifiSubnet(accepted.getInetAddress())) {
+                    if (!isUnpairedAccessEnabled() || !isSameWifiSubnet(accepted.getInetAddress())) {
                         accepted.close();
                         continue;
                     }
@@ -242,6 +242,11 @@ public class ScreenCaptureService extends Service {
         Socket socket = clientSocket;
         DataOutputStream output = clientOutput;
         if (socket == null || socket.isClosed() || output == null) return;
+        if (!isUnpairedAccessEnabled()) {
+            try { socket.close(); } catch (IOException ignored) { }
+            if (clientSocket == socket) { clientSocket = null; clientOutput = null; }
+            return;
+        }
         try {
             synchronized (output) {
                 output.writeInt(packet.length);
@@ -258,6 +263,11 @@ public class ScreenCaptureService extends Service {
                 clientOutput = null;
             }
         }
+    }
+
+    private boolean isUnpairedAccessEnabled() {
+        return getSharedPreferences("MainActivity", MODE_PRIVATE)
+                .getBoolean("allow_unpaired_control", false);
     }
 
     private boolean isSameWifiSubnet(InetAddress remote) {
