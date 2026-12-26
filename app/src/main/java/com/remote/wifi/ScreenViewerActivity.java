@@ -126,33 +126,30 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
 
         LinearLayout bottomPanel = new LinearLayout(this);
         bottomPanel.setOrientation(LinearLayout.VERTICAL);
-        bottomPanel.setPadding(12, 8, 12, 8);
-        bottomPanel.setBackgroundColor(0x99000000);
+        bottomPanel.setPadding(0, 0, 0, 0);
+        bottomPanel.setBackgroundColor(android.graphics.Color.BLACK);
+        // 状态提示保留为不可见字段，避免影响控制连接逻辑；底栏不再显示多余提示。
         controlStatus = new TextView(this);
-        controlStatus.setText("触摸远程画面即可控制对方设备");
-        controlStatus.setTextColor(android.graphics.Color.WHITE);
-        controlStatus.setTextSize(12);
-        controlStatus.setPadding(4, 0, 4, 6);
-        bottomPanel.addView(controlStatus, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        // 项目自带的三键导航栏：返回、主页、最近任务，不依赖系统导航栏显示。
+        controlStatus.setVisibility(android.view.View.GONE);
+        // 仅保留三键导航：返回、主页、最近任务。
         LinearLayout commandBar = new LinearLayout(this);
         commandBar.setOrientation(LinearLayout.HORIZONTAL);
         commandBar.setGravity(android.view.Gravity.CENTER);
-        commandBar.setBackgroundColor(0xCC20242B);
+        commandBar.setBackgroundColor(android.graphics.Color.BLACK);
         addNavigationButton(commandBar, "◁  返回", 4);
         addNavigationButton(commandBar, "⌂  主页", 3);
         addNavigationButton(commandBar, "□  最近任务", 187);
         bottomPanel.addView(commandBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.round(48 * getResources().getDisplayMetrics().density)));
 
+        // 仅保留音量减、音量加和快捷设置；移除通知栏及读取控件入口。
         LinearLayout systemBar = new LinearLayout(this);
         systemBar.setOrientation(LinearLayout.HORIZONTAL);
+        systemBar.setGravity(android.view.Gravity.CENTER);
+        systemBar.setBackgroundColor(android.graphics.Color.BLACK);
         addNavigationButton(systemBar, "音量 −", -103);
         addNavigationButton(systemBar, "音量 +", -104);
-        addNavigationButton(systemBar, "通知栏", -100);
         addNavigationButton(systemBar, "快捷设置", -101);
-        addNavigationButton(systemBar, "读取控件", 0);
         bottomPanel.addView(systemBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.round(44 * getResources().getDisplayMetrics().density)));
         android.widget.FrameLayout.LayoutParams bottomParams =
@@ -161,6 +158,16 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                         android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                         android.view.Gravity.BOTTOM);
         root.addView(bottomPanel, bottomParams);
+        // 关键：视频 SurfaceView 的底边始终停在按键栏上方，不再被按键栏覆盖。
+        bottomPanel.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            android.widget.FrameLayout.LayoutParams videoLayout =
+                    (android.widget.FrameLayout.LayoutParams) surfaceView.getLayoutParams();
+            int barHeight = bottomPanel.getHeight();
+            if (videoLayout.bottomMargin != barHeight) {
+                videoLayout.bottomMargin = barHeight;
+                surfaceView.setLayoutParams(videoLayout);
+            }
+        });
 
         setContentView(root);
         surfaceView.getHolder().addCallback(this);
@@ -629,6 +636,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             params.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT;
             params.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT;
             params.gravity = android.view.Gravity.CENTER;
+            // 不清除 bottomMargin：该值用于避开底部控制按键栏。
             surfaceView.setLayoutParams(params);
         }
         lastFitRootWidth = rootWidth;
