@@ -58,6 +58,26 @@ public class MainActivity extends Activity {
             if (grantResult == PackageManager.PERMISSION_GRANTED) bindInputService();
         });
 
+    private final Shizuku.OnBinderReceivedListener binderReceivedListener = () ->
+            runOnUiThread(() -> {
+                refreshShizukuStatus();
+                if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                    bindInputService();
+                } else if (inputServiceStatus != null) {
+                    inputServiceStatus.setText("Shizuku 已启动，等待本应用授权");
+                }
+            });
+
+    private final Shizuku.OnBinderDeadListener binderDeadListener = () ->
+            runOnUiThread(() -> {
+                inputServiceBinding = false;
+                remoteInputService = null;
+                if (lanService != null) lanService.setRemoteInputService(null);
+                if (inputServiceStatus != null) {
+                    inputServiceStatus.setText("Shizuku 服务已断开，等待重新连接");
+                }
+            });
+
     private final ServiceConnection userServiceConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
             inputServiceBinding = false;
@@ -82,6 +102,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Shizuku.addRequestPermissionResultListener(permissionListener);
+        Shizuku.addBinderReceivedListener(binderReceivedListener);
+        Shizuku.addBinderDeadListener(binderDeadListener);
         shizukuStatus = new TextView(this);
         inputServiceStatus = new TextView(this);
         buildUi();
@@ -123,6 +145,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener);
+        Shizuku.removeBinderReceivedListener(binderReceivedListener);
+        Shizuku.removeBinderDeadListener(binderDeadListener);
         // Screen sharing and LAN control are app-process services. Do not stop them
         // or unbind Shizuku just because this Activity is sent to the background.
         super.onDestroy();
@@ -602,8 +626,7 @@ public class MainActivity extends Activity {
                 return;
             }
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                inputServiceStatus.setText("请先授予本应用 Shizuku 权限");
-                Shizuku.requestPermission(REQUEST_SHIZUKU);
+                inputServiceStatus.setText("本应用尚未获得 Shizuku 授权，请在设置中手动授权一次");
                 return;
             }
             if (remoteInputService != null) {
@@ -618,10 +641,12 @@ public class MainActivity extends Activity {
             inputServiceBinding = true;
             userServiceArgs = new Shizuku.UserServiceArgs(
                     new ComponentName(getPackageName(), RemoteInputUserService.class.getName()))
-                    .daemon(false)
+                    // Keep the privileged input helper alive across temporary client
+                    // disconnections; it still requires the user's one-time Shizuku grant.
+                    .daemon(true)
                     .processNameSuffix("remote-input")
                     .tag("wifi-remote-input")
-                    .version(1);
+                    .version(2);
             inputServiceStatus.setText("正在连接 Shizuku 输入服务…");
             Shizuku.bindUserService(userServiceArgs, userServiceConnection);
         } catch (Throwable error) {
