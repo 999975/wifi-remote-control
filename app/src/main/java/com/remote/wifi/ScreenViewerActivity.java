@@ -105,6 +105,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                         android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                         android.view.Gravity.TOP);
+        // 隐藏顶部连接状态信息，让远程画面完整显示。
+        topPanel.setVisibility(View.GONE);
         root.addView(topPanel, topParams);
 
         LinearLayout bottomPanel = new LinearLayout(this);
