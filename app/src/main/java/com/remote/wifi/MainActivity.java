@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_SHIZUKU = 2002;
     private static final int REQUEST_PROJECTION = 2001;
     private static final int[] FPS_VALUES = {15, 24, 30, 60};
+    private static final int[] RESOLUTION_LONG_EDGE_VALUES = {1280, 1920};
     private static final int[] BITRATE_VALUES = {1000000, 2000000, 3000000, 4000000, 6000000, 8000000, 12000000};
 
     private TextView shizukuStatus;
@@ -40,6 +41,7 @@ public class MainActivity extends Activity {
     private EditText ipInput;
     private Spinner bitrateSpinner;
     private Spinner fpsSpinner;
+    private Spinner resolutionSpinner;
     private FrameLayout pageHost;
     private LinearLayout bottomNav;
     private int selectedTab = 0;
@@ -425,6 +427,24 @@ public class MainActivity extends Activity {
         });
         videoCard.addView(bitrateSpinner, matchWrap());
 
+        addLabel(videoCard, "传输分辨率");
+        resolutionSpinner = new Spinner(this);
+        String[] resolutionLabels = {"720P（较省流量，推荐）", "1080P（更清晰，需要更高带宽）"};
+        ArrayAdapter<String> resolutionAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, resolutionLabels);
+        resolutionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        resolutionSpinner.setAdapter(resolutionAdapter);
+        int savedResolution = getPreferences(MODE_PRIVATE).getInt("screen_resolution_long_edge", 1280);
+        resolutionSpinner.setSelection(savedResolution >= 1920 ? 1 : 0);
+        resolutionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt("screen_resolution_long_edge", RESOLUTION_LONG_EDGE_VALUES[position]).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        videoCard.addView(resolutionSpinner, matchWrap());
+
         addLabel(videoCard, "传输帧率");
         fpsSpinner = new Spinner(this);
         String[] fpsLabels = {"每秒 15 帧（省流量）", "每秒 24 帧（流畅）", "每秒 30 帧（默认）", "每秒 60 帧（高帧率）"};
@@ -670,6 +690,9 @@ public class MainActivity extends Activity {
                 service.putExtra(ScreenCaptureService.EXTRA_BIT_RATE_BPS, bitrate);
                 int fps = getPreferences(MODE_PRIVATE).getInt("screen_fps", 30);
                 service.putExtra(ScreenCaptureService.EXTRA_FRAME_RATE, fps);
+                int resolution = getPreferences(MODE_PRIVATE)
+                        .getInt("screen_resolution_long_edge", 1280);
+                service.putExtra(ScreenCaptureService.EXTRA_MAX_LONG_EDGE, resolution);
                 try {
                     if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service);
                     else startService(service);
