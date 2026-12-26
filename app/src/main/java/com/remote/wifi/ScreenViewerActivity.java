@@ -47,7 +47,13 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private int lastFitVideoHeight;
     private TextView status;
     private TextView controlStatus;
-    private final ExecutorService controlWorker = Executors.newSingleThreadExecutor();
+    // Give remote input commands display-class scheduling so they are not delayed
+    // behind ordinary background work on older Android 7 devices.
+    private final ExecutorService controlWorker = Executors.newSingleThreadExecutor(task ->
+            new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+                task.run();
+            }, "wrc-input-control"));
     private volatile Socket controlSocket;
     private PrintWriter controlOutput;
     private java.io.BufferedReader controlInput;
@@ -174,8 +180,11 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         }
         final int generation = ++sessionGeneration;
         running = true;
-        receiveThread = new Thread(() -> receiveVideo(host, holder.getSurface(), generation),
-                "wrc-video-receiver-" + generation);
+        receiveThread = new Thread(() -> {
+            // Network receive and MediaCodec input are latency-sensitive display work.
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+            receiveVideo(host, holder.getSurface(), generation);
+        }, "wrc-video-receiver-" + generation);
         receiveThread.start();
     }
 
