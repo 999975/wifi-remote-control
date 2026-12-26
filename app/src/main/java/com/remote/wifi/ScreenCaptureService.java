@@ -77,7 +77,7 @@ public class ScreenCaptureService extends Service {
     private int frameRate = 30;
     // Keep encoder draining independent from network writes. A slow peer is disconnected
     // instead of allowing an unbounded backlog of stale screen frames to accumulate.
-    private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(8);
+    private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(4);
     private volatile boolean awaitingKeyFrame;
 
     @Override
@@ -295,6 +295,7 @@ public class ScreenCaptureService extends Service {
     private void startUdpReceiver() throws IOException {
         videoUdpSocket = new DatagramSocket(VIDEO_UDP_PORT);
         videoUdpSocket.setReceiveBufferSize(512 * 1024);
+        videoUdpSocket.setSendBufferSize(512 * 1024);
         Thread receiver = new Thread(() -> {
             byte[] data = new byte[64];
             while (running && videoUdpSocket != null && !videoUdpSocket.isClosed()) {
