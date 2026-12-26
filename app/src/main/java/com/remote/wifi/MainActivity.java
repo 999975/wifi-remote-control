@@ -461,9 +461,9 @@ public class MainActivity extends Activity {
     private void updateDiscoveredDevices(String summary) {
         if (devicesView == null) return;
         devicesView.removeAllViews();
-        if (summary == null || summary.trim().isEmpty() || "尚未发现其他设备".equals(summary.trim())) {
+        if (summary == null || summary.trim().isEmpty() || ("尚未发现其他设备".equals(summary.trim()) || "尚未发现正在共享屏幕的设备".equals(summary.trim()))) {
             TextView empty = new TextView(this);
-            empty.setText("暂未发现设备，请确认对方已打开应用并连接同一 Wi-Fi。");
+            empty.setText("暂未发现正在共享屏幕的设备，请让对方打开“共享屏幕”并连接同一 Wi-Fi。");
             empty.setTextSize(13);
             empty.setTextColor(Color.rgb(95, 103, 117));
             empty.setPadding(dp(4), dp(10), dp(4), dp(10));
