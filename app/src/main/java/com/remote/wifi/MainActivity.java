@@ -253,7 +253,7 @@ public class MainActivity extends Activity {
         root.addView(viewScreen, params());
 
         TextView note = new TextView(this);
-        note.setText("当前阶段：设备发现、TCP 连通性与 Shizuku 输入服务连接。尚未接入画面传输。");
+        note.setText("当前支持：同一 Wi-Fi 下远程输入与 H.264 屏幕流（视频端口 38473）。被控端需先授权屏幕采集，并开启未配对访问开关。");
         note.setTextSize(12);
         note.setPadding(0, dp(14), 0, 0);
         root.addView(note, params());
