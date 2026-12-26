@@ -345,9 +345,24 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_PROJECTION && projectionStatus != null) {
-            projectionStatus.setText(resultCode == RESULT_OK
-                    ? "屏幕采集：本次授权成功"
-                    : "屏幕采集：未授权");
+            if (resultCode == RESULT_OK && data != null) {
+                Intent service = new Intent(this, ScreenCaptureService.class);
+                service.setAction(ScreenCaptureService.ACTION_START);
+                service.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode);
+                service.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data);
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= 26) {
+                        startForegroundService(service);
+                    } else {
+                        startService(service);
+                    }
+                    projectionStatus.setText("屏幕采集：正在启动前台采集服务");
+                } catch (Exception error) {
+                    projectionStatus.setText("屏幕采集启动失败：" + error.getMessage());
+                }
+            } else {
+                projectionStatus.setText("屏幕采集：未授权");
+            }
         }
     }
 
