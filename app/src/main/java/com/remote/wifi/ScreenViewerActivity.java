@@ -245,8 +245,13 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             if (frameId != activeFrameId) {
                 if (highestSeenFrameId != Integer.MIN_VALUE
                         && frameId - highestSeenFrameId <= 0) continue;
-                if (fragments != null && receivedFragments > 0
-                        && receivedFragments < expectedFragments) {
+                // Any missing or incomplete access unit can invalidate dependent H.264
+                // frames. Resume decoding only at the next complete key frame.
+                if (highestSeenFrameId != Integer.MIN_VALUE
+                        && frameId != highestSeenFrameId + 1) {
+                    needKeyFrame = true;
+                }
+                if (fragments != null && receivedFragments < expectedFragments) {
                     needKeyFrame = true;
                 }
                 highestSeenFrameId = frameId;
