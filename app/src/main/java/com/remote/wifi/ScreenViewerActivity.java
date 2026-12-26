@@ -583,7 +583,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         // Keep the UDP receive loop responsive on Android 7: wait only briefly
         // for a decoder input slot so old screen frames cannot accumulate in the
         // kernel receive queue while this thread is blocked.
-        long inputWaitMs = android.os.Build.VERSION.SDK_INT <= 25 ? 20L : 25L;
+        // Do not let a slow decoder stall the UDP receive loop for a large part
+        // of a frame interval. Drop this access unit and recover on the next IDR.
+        long inputWaitMs = android.os.Build.VERSION.SDK_INT <= 25 ? 8L : 10L;
         long inputDeadline = android.os.SystemClock.elapsedRealtime() + inputWaitMs;
         while (running && inputIndex < 0
                 && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
