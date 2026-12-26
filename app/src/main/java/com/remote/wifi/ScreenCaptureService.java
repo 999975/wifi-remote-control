@@ -79,6 +79,7 @@ public class ScreenCaptureService extends Service {
     private long encodedFrames;
     private int bitRateBps = 2_000_000;
     private int frameRate = 30;
+    private int maxLongEdge = 1280;
     // Keep encoder draining independent from network writes. A slow peer is disconnected
     // instead of allowing an unbounded backlog of stale screen frames to accumulate.
     private final ArrayBlockingQueue<EncodedPacket> sendQueue = new ArrayBlockingQueue<>(4);
@@ -106,6 +107,8 @@ public class ScreenCaptureService extends Service {
         if (frameRate != 15 && frameRate != 24 && frameRate != 30 && frameRate != 60) {
             frameRate = 30;
         }
+        maxLongEdge = intent.getIntExtra(EXTRA_MAX_LONG_EDGE, 1280);
+        if (maxLongEdge != 1280 && maxLongEdge != 1920) maxLongEdge = 1280;
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent resultData = getResultData(intent);
         if (resultData == null) {
@@ -186,7 +189,7 @@ public class ScreenCaptureService extends Service {
         windowManager.getDefaultDisplay().getRealMetrics(metrics);
         int sourceWidth = Math.max(2, metrics.widthPixels);
         int sourceHeight = Math.max(2, metrics.heightPixels);
-        float scale = Math.min(1.0f, 1280.0f / Math.max(sourceWidth, sourceHeight));
+        float scale = Math.min(1.0f, (float) maxLongEdge / Math.max(sourceWidth, sourceHeight));
         videoWidth = even((int) (sourceWidth * scale));
         videoHeight = even((int) (sourceHeight * scale));
         int density = Math.max(1, metrics.densityDpi);
