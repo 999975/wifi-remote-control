@@ -18,7 +18,7 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
     @Override
     public String tap(int x, int y) throws RemoteException {
         if (!validCoordinate(x) || !validCoordinate(y)) {
-            return "坐标超出允许范围";
+            return "触控坐标超出允许范围";
         }
         int[] size = screenSize();
         return execute("tap", Integer.toString(scale(x, size[0])), Integer.toString(scale(y, size[1])));
@@ -29,7 +29,7 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
             throws RemoteException {
         if (!validCoordinate(x1) || !validCoordinate(y1)
                 || !validCoordinate(x2) || !validCoordinate(y2)) {
-            return "坐标超出允许范围";
+            return "触控坐标超出允许范围";
         }
         if (durationMs < 50 || durationMs > 2000) {
             return "滑动时长必须在 50–2000 毫秒之间";
@@ -57,7 +57,7 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
             case 187: // APP_SWITCH
                 return execute("keyevent", Integer.toString(keyCode));
             default:
-                return "不允许的按键";
+                return "该按键不在允许范围内";
         }
     }
 
@@ -108,12 +108,12 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
             }
             int exit = process.waitFor();
             return exit == 0 ? "执行成功" :
-                    "执行失败：" + (output.length() == 0 ? "exit " + exit : output.toString());
+                    "操作执行失败：" + (output.length() == 0 ? "exit " + exit : output.toString());
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            return "执行被中断";
+            return "操作已中断";
         } catch (Exception error) {
-            return "执行失败：" + error.getMessage();
+            return "操作执行失败：" + error.getMessage();
         }
     }
 }
