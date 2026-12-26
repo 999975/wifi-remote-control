@@ -43,7 +43,7 @@ public class ScreenCaptureService extends Service {
     private MediaCodec encoder;
     private Surface encoderSurface;
     private ServerSocket serverSocket;
-    private volatile Socket clientSocket;
+    private volatile Socket clientSocket;\n    private volatile DataOutputStream clientOutput;
     private volatile boolean running;
     private int videoWidth;
     private int videoHeight;
@@ -228,7 +228,7 @@ public class ScreenCaptureService extends Service {
         } catch (IOException error) {
             Log.i(TAG, "Video client disconnected", error);
             try { socket.close(); } catch (IOException ignored) { }
-            if (clientSocket == socket) clientSocket = null;
+            if (clientSocket == socket) { clientSocket = null; clientOutput = null; }
         }
     }
 
