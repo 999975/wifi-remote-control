@@ -627,7 +627,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         if (action == MotionEvent.ACTION_UP) {
             float endX = event.getX();
             float endY = event.getY();
-            long duration = Math.max(50L, Math.min(2000L,
+            // Keep remote flicks responsive: preserve deliberate slow swipes,
+            // but cap accidental long holds so the remote gesture does not feel stuck.
+            long duration = Math.max(50L, Math.min(800L,
                     android.os.SystemClock.elapsedRealtime() - touchDownAt));
             int[] start = mapToVideo(touchDownX, touchDownY);
             int[] end = mapToVideo(endX, endY);
@@ -637,7 +639,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             int x2 = end[0];
             int y2 = end[1];
             float distance = (float) Math.hypot(endX - touchDownX, endY - touchDownY);
-            if (distance < 18.0f * getResources().getDisplayMetrics().density) {
+            // A smaller tap threshold makes short, deliberate swipes register
+            // as scroll gestures instead of being swallowed as taps.
+            if (distance < 8.0f * getResources().getDisplayMetrics().density) {
                 sendInputCommand("WRC1|TAP|" + x2 + "|" + y2);
             } else {
                 sendInputCommand("WRC1|SWIPE|" + x1 + "|" + y1 + "|"
