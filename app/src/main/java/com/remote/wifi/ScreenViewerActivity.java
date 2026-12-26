@@ -185,6 +185,67 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
+    private boolean handleTouch(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchDownX = event.getX();
+            touchDownY = event.getY();
+            touchDownAt = android.os.SystemClock.elapsedRealtime();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            float endX = event.getX();
+            float endY = event.getY();
+            long duration = Math.max(50L, Math.min(2000L,
+                    android.os.SystemClock.elapsedRealtime() - touchDownAt));
+            int x1 = normalize(touchDownX, surfaceView.getWidth());
+            int y1 = normalize(touchDownY, surfaceView.getHeight());
+            int x2 = normalize(endX, surfaceView.getWidth());
+            int y2 = normalize(endY, surfaceView.getHeight());
+            float distance = (float) Math.hypot(endX - touchDownX, endY - touchDownY);
+            if (distance < 18.0f * getResources().getDisplayMetrics().density) {
+                sendInputCommand("WRC1|TAP|" + x2 + "|" + y2);
+            } else {
+                sendInputCommand("WRC1|SWIPE|" + x1 + "|" + y1 + "|"
+                        + x2 + "|" + y2 + "|" + duration);
+            }
+            return true;
+        }
+        return action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL;
+    }
+
+    private int normalize(float position, int dimension) {
+        if (dimension <= 1) return 5000;
+        return Math.max(0, Math.min(10000,
+                Math.round(position * 10000.0f / (float) dimension)));
+    }
+
+    private void sendInputCommand(String command) {
+        final String host = getIntent().getStringExtra(EXTRA_HOST);
+        if (host == null || host.trim().isEmpty()) return;
+        controlWorker.execute(() -> {
+            String message;
+            try (Socket control = new Socket()) {
+                control.connect(new InetSocketAddress(host, 38472), 2500);
+                control.setSoTimeout(3000);
+                java.io.PrintWriter output = new java.io.PrintWriter(
+                        new java.io.OutputStreamWriter(control.getOutputStream(),
+                                java.nio.charset.StandardCharsets.UTF_8), true);
+                java.io.BufferedReader input = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(control.getInputStream(),
+                                java.nio.charset.StandardCharsets.UTF_8));
+                output.println(command);
+                String response = input.readLine();
+                message = response != null && "WRC1|RESULT|OK".equals(response)
+                        ? "触控指令已执行" : "控制失败：" + response;
+            } catch (Exception error) {
+                message = "控制连接失败：" + error.getMessage();
+            }
+            final String result = message;
+            if (!isFinishing()) runOnUiThread(() -> controlStatus.setText(result));
+        });
+    }
+
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
 
@@ -204,6 +265,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     @Override
     protected void onDestroy() {
         stopViewer();
+        controlWorker.shutdownNow();
         super.onDestroy();
     }
 }
