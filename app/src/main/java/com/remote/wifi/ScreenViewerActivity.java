@@ -295,17 +295,22 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
         standardFormat.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
         standardFormat.setByteBuffer("csd-1", ByteBuffer.wrap(csd1));
-        MediaCodec standardDecoder = MediaCodec.createDecoderByType(
-                MediaFormat.MIMETYPE_VIDEO_AVC);
+        MediaCodec standardDecoder = null;
         try {
+            standardDecoder = MediaCodec.createDecoderByType(
+                    MediaFormat.MIMETYPE_VIDEO_AVC);
             standardDecoder.configure(standardFormat, surface, null, 0);
             standardDecoder.start();
             return standardDecoder;
         } catch (IOException error) {
-            try { standardDecoder.release(); } catch (Exception ignored) { }
+            if (standardDecoder != null) {
+                try { standardDecoder.release(); } catch (Exception ignored) { }
+            }
             throw error;
         } catch (RuntimeException error) {
-            try { standardDecoder.release(); } catch (Exception ignored) { }
+            if (standardDecoder != null) {
+                try { standardDecoder.release(); } catch (Exception ignored) { }
+            }
             throw error;
         }
     }
@@ -544,10 +549,14 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private boolean decodeVideoPacket(MediaCodec videoDecoder, byte[] packet,
             int packetLength, long ptsUs, int flags, MediaCodec.BufferInfo info) throws IOException {
         int inputIndex = -1;
-        long inputDeadline = android.os.SystemClock.elapsedRealtime() + 1000L;
+        // Android 7 devices often use older hardware decoders. Give them a little
+        // more scheduling room than newer devices, but never block the UDP receive
+        // thread for a full second and let stale screen packets pile up.
+        long inputWaitMs = android.os.Build.VERSION.SDK_INT <= 25 ? 200L : 120L;
+        long inputDeadline = android.os.SystemClock.elapsedRealtime() + inputWaitMs;
         while (running && inputIndex < 0
                 && android.os.SystemClock.elapsedRealtime() < inputDeadline) {
-            inputIndex = videoDecoder.dequeueInputBuffer(5_000);
+            inputIndex = videoDecoder.dequeueInputBuffer(10_000);
         }
         if (!running) return false;
         if (inputIndex < 0) return false;
