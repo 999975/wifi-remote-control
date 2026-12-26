@@ -221,12 +221,15 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         AtomicBoolean completed = new AtomicBoolean(false);
         service.mainHandler.post(() -> {
             try {
-                accepted.set(service.dispatchGesture(stroke, new GestureResultCallback() {
-                    @Override public void onCompleted(GestureDescription gesture) {
+                GestureDescription gesture = new GestureDescription.Builder()
+                        .addStroke(stroke)
+                        .build();
+                accepted.set(service.dispatchGesture(gesture, new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription completedGesture) {
                         completed.set(true);
                         done.countDown();
                     }
-                    @Override public void onCancelled(GestureDescription gesture) {
+                    @Override public void onCancelled(GestureDescription cancelledGesture) {
                         done.countDown();
                     }
                 }, service.mainHandler));
