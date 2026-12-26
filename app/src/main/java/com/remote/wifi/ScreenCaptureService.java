@@ -36,6 +36,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 public class ScreenCaptureService extends Service {
+    // Shared with LAN discovery in the app's default process.
+    public static volatile boolean isSharingScreen = false;
     public static final String ACTION_START = "com.remote.wifi.action.START_CAPTURE";
     public static final String ACTION_STOP = "com.remote.wifi.action.STOP_CAPTURE";
     public static final String EXTRA_RESULT_CODE = "projection_result_code";
@@ -212,6 +214,7 @@ public class ScreenCaptureService extends Service {
         running = true;
         sendQueue.clear();
         startServer();
+        isSharingScreen = true;
         startUdpReceiver();
         Thread senderThread = new Thread(this::sendQueuedPackets, "wrc-video-sender");
         senderThread.start();
@@ -577,6 +580,7 @@ public class ScreenCaptureService extends Service {
         if (stopping) return;
         stopping = true;
         running = false;
+        isSharingScreen = false;
         sendQueue.clear();
         awaitingKeyFrame = false;
         Socket client;
