@@ -1,11 +1,14 @@
 package com.remote.wifi;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.EditText;
@@ -18,14 +21,36 @@ public class MainActivity extends Activity {
     private static final int REQUEST_SHIZUKU = 2002;
     private static final int REQUEST_PROJECTION = 2001;
     private TextView shizukuStatus;
+    private TextView inputServiceStatus;
     private TextView projectionStatus;
     private TextView lanStatus;
     private TextView devicesView;
     private EditText ipInput;
     private LanDiscoveryService lanService;
+    private IRemoteInputService remoteInputService;
+    private Shizuku.UserServiceArgs userServiceArgs;
 
     private final Shizuku.OnRequestPermissionResultListener permissionListener =
-        (requestCode, grantResult) -> runOnUiThread(this::refreshShizukuStatus);
+        (requestCode, grantResult) -> runOnUiThread(() -> {
+            refreshShizukuStatus();
+            if (grantResult == PackageManager.PERMISSION_GRANTED) bindInputService();
+        });
+
+    private final ServiceConnection userServiceConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            remoteInputService = IRemoteInputService.Stub.asInterface(service);
+            try {
+                inputServiceStatus.setText(remoteInputService.ping());
+            } catch (Exception error) {
+                inputServiceStatus.setText("Shizuku 输入服务连接异常：" + error.getMessage());
+            }
+        }
+
+        @Override public void onServiceDisconnected(ComponentName name) {
+            remoteInputService = null;
+            if (inputServiceStatus != null) inputServiceStatus.setText("Shizuku 输入服务已断开");
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -51,6 +76,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener);
+        if (userServiceArgs != null) {
+            try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true); }
+            catch (Throwable ignored) { }
+        }
         if (lanService != null) lanService.close();
         super.onDestroy();
     }
@@ -87,6 +116,16 @@ public class MainActivity extends Activity {
         authorize.setOnClickListener(v -> requestShizukuPermission());
         root.addView(authorize, params());
 
+        inputServiceStatus = new TextView(this);
+        inputServiceStatus.setText("远程输入：尚未连接");
+        inputServiceStatus.setPadding(0, dp(10), 0, dp(4));
+        root.addView(inputServiceStatus, params());
+
+        Button bindInput = new Button(this);
+        bindInput.setText("连接 Shizuku 输入服务");
+        bindInput.setOnClickListener(v -> bindInputService());
+        root.addView(bindInput, params());
+
         projectionStatus = new TextView(this);
         projectionStatus.setText("屏幕采集：尚未授权");
         projectionStatus.setTextSize(16);
@@ -118,7 +157,7 @@ public class MainActivity extends Activity {
         ipInput = new EditText(this);
         ipInput.setSingleLine(true);
         ipInput.setHint("例如：192.168.1.100");
-        ipInput.setInputType( android.text.InputType.TYPE_CLASS_TEXT
+        ipInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         root.addView(ipInput, params());
 
@@ -128,7 +167,7 @@ public class MainActivity extends Activity {
         root.addView(connect, params());
 
         TextView note = new TextView(this);
-        note.setText("当前阶段：自动发现与 TCP 连通性测试。下一步接入屏幕视频和远程触控。");
+        note.setText("当前阶段：设备发现、TCP 连通性与 Shizuku 输入服务连接。尚未接入画面传输。");
         note.setTextSize(12);
         note.setPadding(0, dp(14), 0, 0);
         root.addView(note, params());
@@ -156,11 +195,40 @@ public class MainActivity extends Activity {
                 shizukuStatus.setText("请先在 Shizuku 中启动服务。");
             } else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 refreshShizukuStatus();
+                bindInputService();
             } else {
                 Shizuku.requestPermission(REQUEST_SHIZUKU);
             }
         } catch (Throwable error) {
             shizukuStatus.setText("无法请求 Shizuku 授权：" + error.getMessage());
+        }
+    }
+
+    private void bindInputService() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                inputServiceStatus.setText("请先启动 Shizuku 服务");
+                return;
+            }
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                inputServiceStatus.setText("请先授予本应用 Shizuku 权限");
+                Shizuku.requestPermission(REQUEST_SHIZUKU);
+                return;
+            }
+            if (remoteInputService != null) {
+                inputServiceStatus.setText("Shizuku 输入服务已连接");
+                return;
+            }
+            userServiceArgs = new Shizuku.UserServiceArgs(
+                    new ComponentName(getPackageName(), RemoteInputUserService.class.getName()))
+                    .daemon(false)
+                    .processNameSuffix("remote-input")
+                    .tag("wifi-remote-input")
+                    .version(1);
+            inputServiceStatus.setText("正在连接 Shizuku 输入服务…");
+            Shizuku.bindUserService(userServiceArgs, userServiceConnection);
+        } catch (Throwable error) {
+            inputServiceStatus.setText("输入服务启动失败：" + error.getMessage());
         }
     }
 
