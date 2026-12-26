@@ -144,10 +144,6 @@ public final class RemoteInputUserService extends IRemoteInputService.Stub {
             }
             throw new IOException("输入服务 Shell 已断开"
                     + (output.length() == 0 ? "" : "：" + output));
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            closeInputShell();
-            return "操作已中断";
         } catch (Exception error) {
             closeInputShell();
             return "操作执行失败（UID " + android.os.Process.myUid() + "）：" + error.getMessage();
