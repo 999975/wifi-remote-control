@@ -44,7 +44,7 @@ public final class RemoteAccessibilityService extends AccessibilityService {
                 if (root == null) {
                     result.append("当前没有可读取的活动窗口。请确认屏幕已解锁并且目标应用处于前台。");
                 } else {
-                    result.append("窗口控件树（最多 250 个节点）\\n");
+                    result.append("窗口控件树（最多 250 个节点）\n");
                     int[] count = {0};
                     appendNode(root, result, 0, count);
                 }
@@ -82,7 +82,7 @@ public final class RemoteAccessibilityService extends AccessibilityService {
                 .append(" - ").append(bounds.right).append(',').append(bounds.bottom).append("]")
                 .append(" clickable=").append(node.isClickable())
                 .append(" scrollable=").append(node.isScrollable())
-                .append(" enabled=").append(node.isEnabled()).append('\\n');
+                .append(" enabled=").append(node.isEnabled()).append('\n');
         int children = Math.min(node.getChildCount(), 80);
         for (int i = 0; i < children && count[0] < 250; i++) {
             AccessibilityNodeInfo child = null;
@@ -100,7 +100,7 @@ public final class RemoteAccessibilityService extends AccessibilityService {
 
     private static String clean(CharSequence value) {
         if (value == null) return "";
-        String text = value.toString().replace('\\n', ' ').replace('\\r', ' ')
+        String text = value.toString().replace('\n', ' ').replace('\r', ' ')
                 .replace('|', ' ');
         return text.length() > 180 ? text.substring(0, 180) : text;
     }
