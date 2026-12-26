@@ -637,40 +637,79 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         lastFitVideoHeight = videoHeight;
     }
 
+    private long lastTouchMoveSentAt;
+    private float lastTouchMoveX;
+    private float lastTouchMoveY;
+    private boolean streamingTouchActive;
+
     private boolean handleTouch(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             touchDownX = event.getX();
             touchDownY = event.getY();
             touchDownAt = android.os.SystemClock.elapsedRealtime();
+            lastTouchMoveSentAt = touchDownAt;
+            lastTouchMoveX = touchDownX;
+            lastTouchMoveY = touchDownY;
+            streamingTouchActive = android.os.Build.VERSION.SDK_INT >= 26;
+            if (streamingTouchActive) {
+                int[] point = mapToVideo(touchDownX, touchDownY);
+                if (point != null) sendInputCommand("WRC1|TOUCH|DOWN|" + point[0] + "|" + point[1], false);
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (streamingTouchActive) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                float x = event.getX();
+                float y = event.getY();
+                // Limit move reports to about 30 per second to avoid flooding
+                // the single ordered TCP control stream with redundant points.
+                if (now - lastTouchMoveSentAt >= 32L
+                        && Math.hypot(x - lastTouchMoveX, y - lastTouchMoveY) >= 2.0f) {
+                    int[] point = mapToVideo(x, y);
+                    if (point != null) {
+                        sendInputCommand("WRC1|TOUCH|MOVE|" + point[0] + "|" + point[1], false);
+                        lastTouchMoveSentAt = now;
+                        lastTouchMoveX = x;
+                        lastTouchMoveY = y;
+                    }
+                }
+            }
             return true;
         }
         if (action == MotionEvent.ACTION_UP) {
             float endX = event.getX();
             float endY = event.getY();
-            // Keep remote flicks responsive: preserve deliberate slow swipes,
-            // but cap accidental long holds so the remote gesture does not feel stuck.
+            int[] end = mapToVideo(endX, endY);
+            if (streamingTouchActive) {
+                if (end != null) sendInputCommand("WRC1|TOUCH|UP|" + end[0] + "|" + end[1], false);
+                streamingTouchActive = false;
+                return true;
+            }
+            // Android 7.0 keeps its existing single complete-gesture path.
             long duration = Math.max(50L, Math.min(800L,
                     android.os.SystemClock.elapsedRealtime() - touchDownAt));
             int[] start = mapToVideo(touchDownX, touchDownY);
-            int[] end = mapToVideo(endX, endY);
             if (start == null || end == null) return true;
-            int x1 = start[0];
-            int y1 = start[1];
-            int x2 = end[0];
-            int y2 = end[1];
             float distance = (float) Math.hypot(endX - touchDownX, endY - touchDownY);
-            // A smaller tap threshold makes short, deliberate swipes register
-            // as scroll gestures instead of being swallowed as taps.
             if (distance < 8.0f * getResources().getDisplayMetrics().density) {
-                sendInputCommand("WRC1|TAP|" + x2 + "|" + y2);
+                sendInputCommand("WRC1|TAP|" + end[0] + "|" + end[1]);
             } else {
-                sendInputCommand("WRC1|SWIPE|" + x1 + "|" + y1 + "|"
-                        + x2 + "|" + y2 + "|" + duration);
+                sendInputCommand("WRC1|SWIPE|" + start[0] + "|" + start[1] + "|"
+                        + end[0] + "|" + end[1] + "|" + duration);
             }
             return true;
         }
-        return action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL;
+        if (action == MotionEvent.ACTION_CANCEL) {
+            if (streamingTouchActive) {
+                int[] point = mapToVideo(event.getX(), event.getY());
+                if (point != null) sendInputCommand("WRC1|TOUCH|CANCEL|" + point[0] + "|" + point[1], false);
+                streamingTouchActive = false;
+            }
+            return true;
+        }
+        return false;
     }
 
     private int[] mapToVideo(float x, float y) {
@@ -686,7 +725,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
         };
     }
 
-    private void sendInputCommand(String command) {
+    private void sendInputCommand(String command) { sendInputCommand(command, true); }
+
+    private void sendInputCommand(String command, boolean showStatus) {
         final String host = getIntent().getStringExtra(EXTRA_HOST);
         if (host == null || host.trim().isEmpty()) return;
         controlWorker.execute(() -> {
@@ -750,7 +791,7 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
                 message = "远程控制连接失败，请检查网络和对方设备状态。";
             }
             final String result = message;
-            if (!isFinishing()) runOnUiThread(() -> controlStatus.setText(result));
+            if (showStatus && !isFinishing()) runOnUiThread(() -> controlStatus.setText(result));
         });
     }
 
