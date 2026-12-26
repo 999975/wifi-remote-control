@@ -113,6 +113,28 @@ public final class RemoteAccessibilityService extends AccessibilityService {
         if (duration < 50 || duration > 2000) return "滑动时长必须在 50–2000 毫秒之间";
         return dispatch(x1, y1, x2, y2, duration);
     }
+    /** Adjusts the remote device's media volume using its system audio service. */
+    public static String adjustMusicVolume(String direction) {
+        RemoteAccessibilityService service = instance;
+        if (service == null) return null;
+        if (!"UP".equals(direction) && !"DOWN".equals(direction)) {
+            return "音量命令参数无效";
+        }
+        try {
+            android.media.AudioManager audio = (android.media.AudioManager)
+                    service.getSystemService(AUDIO_SERVICE);
+            if (audio == null) return "无法访问设备音量服务";
+            audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                    "UP".equals(direction)
+                            ? android.media.AudioManager.ADJUST_RAISE
+                            : android.media.AudioManager.ADJUST_LOWER,
+                    android.media.AudioManager.FLAG_SHOW_UI);
+            return "执行成功";
+        } catch (Exception error) {
+            return "调整设备媒体音量失败";
+        }
+    }
+
     public static String key(int keyCode) {
         RemoteAccessibilityService service = instance;
         if (service == null) return null;
