@@ -651,7 +651,8 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             lastTouchMoveSentAt = touchDownAt;
             lastTouchMoveX = touchDownX;
             lastTouchMoveY = touchDownY;
-            streamingTouchActive = android.os.Build.VERSION.SDK_INT >= 26;
+            // The remote device, not this controller, selects the API-appropriate touch backend.
+            streamingTouchActive = true;
             if (streamingTouchActive) {
                 int[] point = mapToVideo(touchDownX, touchDownY);
                 if (point != null) sendInputCommand("WRC1|TOUCH|DOWN|" + point[0] + "|" + point[1], false);
