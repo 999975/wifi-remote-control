@@ -326,10 +326,10 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             incoming.setLength(buffer.length);
             try {
                 udp.receive(incoming);
-                DatagramPacket datagram = incoming;
             } catch (java.net.SocketTimeoutException timeout) {
                 continue;
             }
+            DatagramPacket datagram = incoming;
             if (datagram.getLength() < UDP_HEADER_BYTES) continue;
             ByteBuffer header = ByteBuffer.wrap(
                     datagram.getData(), datagram.getOffset(), datagram.getLength());
