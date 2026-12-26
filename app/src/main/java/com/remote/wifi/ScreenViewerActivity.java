@@ -60,11 +60,9 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
     private Thread receiveThread;
 
     private void enterImmersiveMode() {
+        // 使用系统状态栏和底部导航栏，不再强制沉浸式隐藏导航栏。
         getWindow().getDecorView().setSystemUiVisibility(
-                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
-                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
             params.layoutInDisplayCutoutMode =
