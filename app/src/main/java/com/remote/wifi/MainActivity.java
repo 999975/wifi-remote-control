@@ -448,10 +448,10 @@ public class MainActivity extends Activity {
         preferAccessibility.setText("优先使用无障碍控制（推荐）");
         preferAccessibility.setTextSize(14);
         preferAccessibility.setTextColor(Color.rgb(45, 51, 62));
-        preferAccessibility.setChecked(getPreferences(MODE_PRIVATE)
+        preferAccessibility.setChecked(getSharedPreferences("remote_control_settings", MODE_PRIVATE)
                 .getBoolean("prefer_accessibility", true));
         preferAccessibility.setOnCheckedChangeListener((button, checked) ->
-                getPreferences(MODE_PRIVATE).edit()
+                getSharedPreferences("remote_control_settings", MODE_PRIVATE).edit()
                         .putBoolean("prefer_accessibility", checked).apply());
         accessibilityCard.addView(preferAccessibility, matchWrap());
         Button enableAccessibility = makeButton("打开无障碍服务设置");
