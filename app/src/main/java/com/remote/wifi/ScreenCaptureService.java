@@ -159,9 +159,11 @@ public class ScreenCaptureService extends Service {
                 MediaFormat.MIMETYPE_VIDEO_AVC, videoWidth, videoHeight);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfoCompat.COLOR_FORMAT_SURFACE);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, 1_500_000);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, 15);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, 20);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        // Ask the encoder to prioritize real-time interaction over power saving.
+        format.setInteger(MediaFormat.KEY_PRIORITY, 0);
         encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         encoderSurface = encoder.createInputSurface();
@@ -194,7 +196,7 @@ public class ScreenCaptureService extends Service {
                         continue;
                     }
                     accepted.setTcpNoDelay(true);
-                    accepted.setSendBufferSize(256 * 1024);
+                    accepted.setSendBufferSize(32 * 1024);
                     Socket previous = clientSocket;
                     clientOutput = null;
                     if (previous != null) {
@@ -202,7 +204,7 @@ public class ScreenCaptureService extends Service {
                     }
                     clientSocket = accepted;
                     DataOutputStream stream = new DataOutputStream(
-                            new BufferedOutputStream(accepted.getOutputStream(), 64 * 1024));
+                            accepted.getOutputStream());
                     long configDeadline = System.currentTimeMillis() + 10000L;
                     while (running && (csd0 == null || csd1 == null)
                             && System.currentTimeMillis() < configDeadline) {
