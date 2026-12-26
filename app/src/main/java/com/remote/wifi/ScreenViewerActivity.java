@@ -259,7 +259,10 @@ public class ScreenViewerActivity extends Activity implements SurfaceHolder.Call
             if (generation != sessionGeneration || !running) return;
             sessionDecoder = createAndStartDecoder(width, height, csd0, csd1, surface);
             decoder = sessionDecoder;
-            boolean udpReady = tryStartUdp(host);
+            // Temporarily use the proven TCP video path while diagnosing black-screen
+            // reports on the UDP fragment receiver. The server already supports this
+            // compatibility stream when no UDP HELLO has been registered.
+            boolean udpReady = false;
             runOnUiThread(() -> status.setText("已连接 " + host + " · " + width + "×" + height
                     + (udpReady ? " · 低延迟模式" : " · 兼容模式")));
 
